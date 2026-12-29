@@ -1,0 +1,9 @@
+{
+	"appId": "com.mazemaster.game",
+	"appName": "MAZE MASTER",
+	"webDir": "dist",
+	"android": {
+		"allowMixedContent": false,
+		"backgroundColor": "#14110f"
+	}
+}

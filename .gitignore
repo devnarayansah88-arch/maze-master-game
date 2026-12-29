@@ -19,7 +19,18 @@ keystore.properties
 local.properties
 serviceAccountKey*.json
 
+# Android / Gradle generated artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/captures/
+android/local.properties
+android/.idea/
+android/*.iml
+android/app/*.iml
+
 # Local tool / verification artifacts
 .playwright-cli/
 .aistudio/
+
 
