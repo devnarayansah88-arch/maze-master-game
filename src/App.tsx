@@ -130,6 +130,11 @@ export default function App() {
   const [aiThinking, setAiThinking] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [cameraResetNonce, setCameraResetNonce] = useState(0);
+  const [cameraLocked, setCameraLocked] = useState(false);
+  const [cameraZoomCommand, setCameraZoomCommand] = useState<{
+    nonce: number;
+    direction: 'in' | 'out';
+  } | null>(null);
 
   // v2.0 progression & modes state
   const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
@@ -168,6 +173,8 @@ export default function App() {
   profileRef.current = profile;
   const tournamentRef = useRef(tournament);
   tournamentRef.current = tournament;
+  const cameraLockedRef = useRef(cameraLocked);
+  cameraLockedRef.current = cameraLocked;
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -377,7 +384,9 @@ export default function App() {
       setGameState(initialState);
       setInputMode('move');
       setToastMessage(null);
-      setCameraResetNonce((n) => n + 1);
+      if (!cameraLockedRef.current) {
+        setCameraResetNonce((n) => n + 1);
+      }
       setScreen('playing');
       (document.activeElement as HTMLElement | null)?.blur?.();
     },
@@ -761,11 +770,40 @@ export default function App() {
       setReplayStep(0);
       setReplayPlaying(false);
       setSmartHint(null);
-      setCameraResetNonce((n) => n + 1);
+      if (!cameraLockedRef.current) {
+        setCameraResetNonce((n) => n + 1);
+      }
       setScreen('replaying');
     },
     [clearTimers],
   );
+
+  const handleZoomIn = useCallback(() => {
+    if (cameraLockedRef.current) return;
+    soundEngine.playUiClick();
+    setCameraZoomCommand((prev) => ({ nonce: (prev?.nonce ?? 0) + 1, direction: 'in' }));
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    if (cameraLockedRef.current) return;
+    soundEngine.playUiClick();
+    setCameraZoomCommand((prev) => ({ nonce: (prev?.nonce ?? 0) + 1, direction: 'out' }));
+  }, []);
+
+  const handleToggleCameraLock = useCallback(() => {
+    soundEngine.playUiClick();
+    setCameraLocked((prev) => {
+      const next = !prev;
+      showToast(next ? 'Camera locked — position & zoom fixed' : 'Camera unlocked');
+      return next;
+    });
+  }, [showToast]);
+
+  const handleResetCamera = useCallback(() => {
+    if (cameraLockedRef.current) return;
+    soundEngine.playUiClick();
+    setCameraResetNonce((n) => n + 1);
+  }, []);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -808,6 +846,15 @@ export default function App() {
           handleRequestHint();
         } else if (e.key === 'z' || e.key === 'Z') {
           handleUndo();
+        } else if (e.key === 'l' || e.key === 'L') {
+          e.preventDefault();
+          handleToggleCameraLock();
+        } else if (e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          handleZoomIn();
+        } else if (e.key === '-' || e.key === '_') {
+          e.preventDefault();
+          handleZoomOut();
         }
       } else if (screen === 'paused' && (e.key === 'Escape' || e.key === 'p' || e.key === 'P')) {
         e.preventDefault();
@@ -827,6 +874,15 @@ export default function App() {
         } else if (e.key === 'ArrowLeft') {
           setReplayPlaying(false);
           setReplayStep((s) => Math.max(0, s - 1));
+        } else if (e.key === 'l' || e.key === 'L') {
+          e.preventDefault();
+          handleToggleCameraLock();
+        } else if (e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          handleZoomIn();
+        } else if (e.key === '-' || e.key === '_') {
+          e.preventDefault();
+          handleZoomOut();
         }
       }
     };
@@ -841,6 +897,9 @@ export default function App() {
     handleSetInputMode,
     handleRotateWall,
     handleCancelWall,
+    handleZoomIn,
+    handleZoomOut,
+    handleToggleCameraLock,
     returnScreen,
     activeReplay,
   ]);
@@ -894,6 +953,8 @@ export default function App() {
           smartHint={screen === 'playing' ? smartHint : null}
           pendingWall={screen === 'playing' ? pendingWall : null}
           cameraResetNonce={cameraResetNonce}
+          cameraLocked={cameraLocked}
+          cameraZoomCommand={cameraZoomCommand}
           onCellClick={handleCellClick}
           onWallPlace={handleWallPlace}
           onPreviewWall={setPendingWall}
@@ -920,10 +981,11 @@ export default function App() {
           onRequestHint={handleRequestHint}
           onDismissHint={() => setSmartHint(null)}
           onUndo={handleUndo}
-          onResetCamera={() => {
-            soundEngine.playUiClick();
-            setCameraResetNonce((n) => n + 1);
-          }}
+          cameraLocked={cameraLocked}
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
+          onToggleCameraLock={handleToggleCameraLock}
+          onResetCamera={handleResetCamera}
           onPause={() => {
             soundEngine.playUiClick();
             setScreen('paused');
@@ -974,6 +1036,11 @@ export default function App() {
             setReplayPlaying(false);
             setScreen(returnScreen);
           }}
+          cameraLocked={cameraLocked}
+          onZoomIn={handleZoomIn}
+          onZoomOut={handleZoomOut}
+          onToggleCameraLock={handleToggleCameraLock}
+          onResetCamera={handleResetCamera}
         />
       )}
 

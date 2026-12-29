@@ -39,6 +39,7 @@ import {
 } from '../game/progression';
 import { getTournamentRoundDifficulty } from '../game/tournament';
 import { AvatarBadge } from './AvatarBadge';
+import { CameraControls } from './CameraControls';
 
 const SURFACE_STYLE: React.CSSProperties = {
   backgroundColor: 'rgba(20, 16, 13, 0.94)',
@@ -867,6 +868,11 @@ export const ReplayHud: React.FC<{
   onRestart: () => void;
   onToggleSpeed: () => void;
   onExit: () => void;
+  cameraLocked?: boolean;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onToggleCameraLock?: () => void;
+  onResetCamera?: () => void;
 }> = ({
   replay,
   step,
@@ -879,49 +885,85 @@ export const ReplayHud: React.FC<{
   onRestart,
   onToggleSpeed,
   onExit,
+  cameraLocked = false,
+  onZoomIn,
+  onZoomOut,
+  onToggleCameraLock,
+  onResetCamera,
 }) => {
+  const showCameraControls = Boolean(onZoomIn && onZoomOut && onToggleCameraLock && onResetCamera);
   const total = replay.moves.length;
   const pct = total === 0 ? 0 : Math.round((step / total) * 100);
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between">
       {/* Top Bar */}
-      <div className="w-full px-3 pt-3 sm:px-5 sm:pt-4 flex items-start justify-between gap-2">
-        <div
-          className="pointer-events-auto rounded-xl border border-[#d4a652]/30 px-3.5 py-2 shadow-lg"
-          style={SURFACE_STYLE}
-        >
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wide text-[#d4a652]">
-              Replay
-            </span>
-            <span className="text-[#7a6d5d]">·</span>
-            <span className="font-display font-bold text-sm text-[#f8f1e5]">{replay.label}</span>
+      <div className="w-full px-3 pt-3 sm:px-5 sm:pt-4 flex flex-col gap-2">
+        <div className="w-full flex items-start justify-between gap-2">
+          <div
+            className="pointer-events-auto rounded-xl border border-[#d4a652]/30 px-3.5 py-2 shadow-lg"
+            style={SURFACE_STYLE}
+          >
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[#d4a652]">
+                Replay
+              </span>
+              <span className="text-[#7a6d5d]">·</span>
+              <span className="font-display font-bold text-sm text-[#f8f1e5]">{replay.label}</span>
+            </div>
+            <div className="text-xs font-mono-num text-[#c7baa9] mt-0.5">
+              Move {step} / {total}
+              {step === total && state.winner
+                ? ` · ${
+                    state.winner === 'blue'
+                      ? 'Blue'
+                      : replay.mode === 'ai' || replay.mode === 'daily' || replay.mode === 'tournament_ai'
+                        ? 'AI'
+                        : 'Red'
+                  } Wins`
+                : ` · ${state.turn === 'blue' ? 'Blue' : 'Red'} to move`}
+            </div>
           </div>
-          <div className="text-xs font-mono-num text-[#c7baa9] mt-0.5">
-            Move {step} / {total}
-            {step === total && state.winner
-              ? ` · ${
-                  state.winner === 'blue'
-                    ? 'Blue'
-                    : replay.mode === 'ai' || replay.mode === 'daily' || replay.mode === 'tournament_ai'
-                      ? 'AI'
-                      : 'Red'
-                } Wins`
-              : ` · ${state.turn === 'blue' ? 'Blue' : 'Red'} to move`}
-          </div>
+
+          <button
+            type="button"
+            onClick={onExit}
+            aria-label="Exit replay"
+            className="pointer-events-auto min-h-[44px] px-3.5 rounded-xl border border-[#d4a652]/30 text-[#f5efe6] hover:bg-[#2a211b] flex items-center gap-1.5 text-sm font-semibold cursor-pointer shadow-lg"
+            style={SURFACE_STYLE}
+          >
+            <X className="w-4 h-4" />
+            <span>Exit</span>
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onExit}
-          aria-label="Exit replay"
-          className="pointer-events-auto min-h-[44px] px-3.5 rounded-xl border border-[#d4a652]/30 text-[#f5efe6] hover:bg-[#2a211b] flex items-center gap-1.5 text-sm font-semibold cursor-pointer shadow-lg"
-          style={SURFACE_STYLE}
-        >
-          <X className="w-4 h-4" />
-          <span>Exit</span>
-        </button>
+        {/* Mobile Portrait Camera Controls (positioned cleanly above board) */}
+        {showCameraControls && (
+          <div className="flex md:hidden [@media(max-height:500px)]:hidden justify-end">
+            <CameraControls
+              orientation="horizontal"
+              cameraLocked={cameraLocked}
+              onZoomIn={onZoomIn!}
+              onZoomOut={onZoomOut!}
+              onToggleLock={onToggleCameraLock!}
+              onResetCamera={onResetCamera!}
+            />
+          </div>
+        )}
       </div>
+
+      {/* Desktop & Landscape Camera Controls Rail */}
+      {showCameraControls && (
+        <div className="hidden md:flex [@media(max-height:500px)]:flex fixed right-2 sm:right-3.5 top-1/2 -translate-y-1/2 z-20 pointer-events-none">
+          <CameraControls
+            orientation="vertical"
+            cameraLocked={cameraLocked}
+            onZoomIn={onZoomIn!}
+            onZoomOut={onZoomOut!}
+            onToggleLock={onToggleCameraLock!}
+            onResetCamera={onResetCamera!}
+          />
+        </div>
+      )}
 
       {/* Bottom Playback Controls */}
       <div className="w-full px-3 pb-4 sm:pb-6 flex flex-col items-center gap-2">

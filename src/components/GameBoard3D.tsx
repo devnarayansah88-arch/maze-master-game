@@ -40,6 +40,18 @@ import {
 } from '../three/boardLayout';
 import { createProceduralTexturePack, type ProceduralTexturePack } from '../three/textures';
 import { detectSoftwareWebGL } from '../three/softwareGl';
+import {
+  CAMERA_MAX_DISTANCE,
+  CAMERA_MIN_DISTANCE,
+  computePositionAtDistance,
+  computeZoomTargetDistance,
+  createCameraSnapshot,
+  distanceBetween,
+  shouldTriggerAutoTransition,
+  stepSmoothDistance,
+  type CameraSnapshot,
+  type CameraTriggerState,
+} from '../three/cameraControl';
 
 const _vec3 = new THREE.Vector3();
 const _mat4 = new THREE.Matrix4();
@@ -60,6 +72,8 @@ export interface GameBoard3DProps {
   smartHint?: SmartHint | null;
   pendingWall?: { row: number; col: number; orientation: Orientation } | null;
   cameraResetNonce: number;
+  cameraLocked?: boolean;
+  cameraZoomCommand?: { nonce: number; direction: 'in' | 'out' } | null;
   onCellClick: (coord: Coord) => void;
   onWallPlace: (row: number, col: number, orientation: Orientation) => void;
   onPreviewWall?: (wall: { row: number; col: number; orientation: Orientation } | null) => void;
@@ -230,20 +244,57 @@ function CameraController({
   cameraPreset,
   activeTurn,
   cameraResetNonce,
+  cameraLocked,
+  cameraZoomCommand,
   isSoftwareGl,
+  containerRef,
 }: {
   isShowcaseMode: boolean;
   cameraPreset: CameraPreset;
   activeTurn: Player;
   cameraResetNonce: number;
+  cameraLocked: boolean;
+  cameraZoomCommand?: { nonce: number; direction: 'in' | 'out' } | null;
   isSoftwareGl: boolean;
+  containerRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const { camera, size, invalidate } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
-  const transitionActive = useRef(true);
-  const userInteracted = useRef(false);
+  const transitionActive = useRef(!cameraLocked);
+  const userInteracted = useRef(cameraLocked);
   const programmaticUpdate = useRef(false);
   const orbitAngle = useRef(0.32);
+  const lockedSnapshotRef = useRef<CameraSnapshot | null>(null);
+  const wasLockedRef = useRef(cameraLocked);
+  const zoomGoalDistRef = useRef<number | null>(null);
+  const lastZoomNonceRef = useRef<number>(cameraZoomCommand?.nonce ?? 0);
+  const lastTelemetryRef = useRef<string>('');
+  const prevTriggersRef = useRef<CameraTriggerState>({
+    cameraPreset,
+    activeTurn,
+    cameraResetNonce,
+    isShowcaseMode,
+    width: size.width,
+    height: size.height,
+  });
+
+  const syncCameraAttributes = useMemo(() => {
+    return (locked: boolean, targetVec: THREE.Vector3) => {
+      const el = containerRef.current;
+      if (!el) return;
+      const dist = camera.position.distanceTo(targetVec);
+      const posStr = `${camera.position.x.toFixed(3)},${camera.position.y.toFixed(3)},${camera.position.z.toFixed(3)}`;
+      const tgtStr = `${targetVec.x.toFixed(3)},${targetVec.y.toFixed(3)},${targetVec.z.toFixed(3)}`;
+      const distStr = dist.toFixed(3);
+      const sig = `${locked ? '1' : '0'}|${posStr}|${tgtStr}|${distStr}`;
+      if (sig === lastTelemetryRef.current) return;
+      lastTelemetryRef.current = sig;
+      el.dataset.cameraLocked = locked ? 'true' : 'false';
+      el.dataset.cameraPos = posStr;
+      el.dataset.cameraTarget = tgtStr;
+      el.dataset.cameraDistance = distStr;
+    };
+  }, [camera, containerRef]);
 
   // Compute exact frustum-fit distance so the entire 9x9 board + BOTH wall racks fit cleanly between HUD bars
   const computeTargetPos = useMemo(() => {
@@ -287,16 +338,140 @@ function CameraController({
     };
   }, []);
 
+  // Handle Camera Lock ON/OFF transitions while preserving exact position and zoom (no jump/reset)
   useEffect(() => {
-    userInteracted.current = false;
-    transitionActive.current = true;
+    const controls = controlsRef.current;
+    const currentTarget = controls ? controls.target : _vec3.set(0, -0.1, 0.52);
+
+    if (cameraLocked && !wasLockedRef.current) {
+      // Freeze exact current position, target, and distance immediately
+      lockedSnapshotRef.current = createCameraSnapshot(camera.position, currentTarget);
+      transitionActive.current = false;
+      zoomGoalDistRef.current = null;
+      userInteracted.current = true;
+      if (controls) {
+        programmaticUpdate.current = true;
+        controls.enableDamping = false;
+        controls.update();
+        programmaticUpdate.current = false;
+      }
+      syncCameraAttributes(true, currentTarget);
+      invalidate();
+    } else if (!cameraLocked && wasLockedRef.current) {
+      // Unlock cleanly WITHOUT resetting or jumping camera; absorb any triggers from while locked
+      lockedSnapshotRef.current = null;
+      transitionActive.current = false;
+      zoomGoalDistRef.current = null;
+      userInteracted.current = true;
+      prevTriggersRef.current = {
+        cameraPreset,
+        activeTurn,
+        cameraResetNonce,
+        isShowcaseMode,
+        width: size.width,
+        height: size.height,
+      };
+      if (controls) {
+        controls.enableDamping = !isSoftwareGl;
+      }
+      syncCameraAttributes(false, currentTarget);
+      invalidate();
+    }
+    wasLockedRef.current = cameraLocked;
+  }, [
+    cameraLocked,
+    camera,
+    cameraPreset,
+    activeTurn,
+    cameraResetNonce,
+    isShowcaseMode,
+    size.width,
+    size.height,
+    isSoftwareGl,
+    invalidate,
+    syncCameraAttributes,
+  ]);
+
+  // Handle automatic transitions (preset, Follow Turn, viewport resize, explicit reset) — strictly suppressed when locked
+  useEffect(() => {
+    const nextTriggers: CameraTriggerState = {
+      cameraPreset,
+      activeTurn,
+      cameraResetNonce,
+      isShowcaseMode,
+      width: size.width,
+      height: size.height,
+    };
+    const shouldMove = shouldTriggerAutoTransition(prevTriggersRef.current, nextTriggers, cameraLocked);
+    prevTriggersRef.current = nextTriggers;
+
+    if (shouldMove) {
+      zoomGoalDistRef.current = null;
+      userInteracted.current = false;
+      transitionActive.current = true;
+      invalidate();
+    }
+  }, [cameraPreset, activeTurn, cameraResetNonce, isShowcaseMode, size.width, size.height, cameraLocked, invalidate]);
+
+  // Handle discrete Zoom In / Zoom Out button commands smoothly (ignored while locked or in showcase)
+  useEffect(() => {
+    if (!cameraZoomCommand || cameraZoomCommand.nonce === lastZoomNonceRef.current) return;
+    lastZoomNonceRef.current = cameraZoomCommand.nonce;
+    if (cameraLocked || isShowcaseMode) return;
+
+    const controls = controlsRef.current;
+    const currentTarget = controls ? controls.target : _vec3.set(0, -0.1, 0.52);
+    const currentDist =
+      zoomGoalDistRef.current !== null
+        ? zoomGoalDistRef.current
+        : distanceBetween(camera.position, currentTarget);
+
+    transitionActive.current = false;
+    userInteracted.current = true;
+    zoomGoalDistRef.current = computeZoomTargetDistance(
+      currentDist,
+      cameraZoomCommand.direction,
+      cameraLocked,
+    );
     invalidate();
-  }, [cameraPreset, activeTurn, cameraResetNonce, isShowcaseMode, size.width, size.height, invalidate]);
+  }, [cameraZoomCommand, cameraLocked, isShowcaseMode, camera, invalidate]);
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
     const aspect = size.width / Math.max(1, size.height);
     const controls = controlsRef.current;
+
+    // HARD FREEZE when Camera Lock is ON: camera position, target, rotation & zoom never change
+    if (cameraLocked) {
+      if (!lockedSnapshotRef.current) {
+        const initTarget = controls ? controls.target : _vec3.set(0, -0.1, 0.52);
+        lockedSnapshotRef.current = createCameraSnapshot(camera.position, initTarget);
+      }
+      const snap = lockedSnapshotRef.current;
+      const driftedPos =
+        Math.abs(camera.position.x - snap.position.x) > 1e-5 ||
+        Math.abs(camera.position.y - snap.position.y) > 1e-5 ||
+        Math.abs(camera.position.z - snap.position.z) > 1e-5;
+      const driftedTarget =
+        controls !== null &&
+        (Math.abs(controls.target.x - snap.target.x) > 1e-5 ||
+          Math.abs(controls.target.y - snap.target.y) > 1e-5 ||
+          Math.abs(controls.target.z - snap.target.z) > 1e-5);
+
+      if (driftedPos || driftedTarget) {
+        camera.position.set(snap.position.x, snap.position.y, snap.position.z);
+        if (controls) {
+          programmaticUpdate.current = true;
+          controls.target.set(snap.target.x, snap.target.y, snap.target.z);
+          controls.update();
+          programmaticUpdate.current = false;
+        } else {
+          camera.lookAt(snap.target.x, snap.target.y, snap.target.z);
+        }
+      }
+      syncCameraAttributes(true, controls ? controls.target : _vec3.set(snap.target.x, snap.target.y, snap.target.z));
+      return;
+    }
 
     if (isShowcaseMode) {
       orbitAngle.current += dt * (isSoftwareGl ? 0.06 : 0.14);
@@ -314,6 +489,33 @@ function CameraController({
       } else {
         camera.lookAt(0, -0.35, 0.25);
       }
+      syncCameraAttributes(false, controls ? controls.target : _vec3.set(0, -0.35, 0.25));
+      return;
+    }
+
+    // Smooth button-driven zoom animation preserving current viewing direction & target
+    if (zoomGoalDistRef.current !== null) {
+      const targetVec = controls ? controls.target : _vec3.set(0, -0.1, 0.52);
+      const currentDist = distanceBetween(camera.position, targetVec);
+      const { distance: nextDist, settled } = stepSmoothDistance(
+        currentDist,
+        zoomGoalDistRef.current,
+        dt,
+        isSoftwareGl ? 12 : 10,
+      );
+      const nextPos = computePositionAtDistance(camera.position, targetVec, nextDist);
+      camera.position.set(nextPos.x, nextPos.y, nextPos.z);
+      if (controls) {
+        programmaticUpdate.current = true;
+        controls.update();
+        programmaticUpdate.current = false;
+      }
+      if (settled) {
+        zoomGoalDistRef.current = null;
+      } else if (isSoftwareGl) {
+        invalidate();
+      }
+      syncCameraAttributes(false, targetVec);
       return;
     }
 
@@ -330,29 +532,45 @@ function CameraController({
       }
       if (camera.position.distanceTo(target) < 0.04) {
         camera.position.copy(target);
+        if (controls) {
+          programmaticUpdate.current = true;
+          controls.target.set(0, -0.1, lookZ);
+          controls.update();
+          programmaticUpdate.current = false;
+        }
         transitionActive.current = false;
       }
     }
+
+    syncCameraAttributes(false, controls ? controls.target : _vec3.set(0, -0.1, 0.52));
   });
 
   return (
     <OrbitControls
       ref={controlsRef}
       makeDefault
-      enableDamping={!isSoftwareGl}
+      enabled={!cameraLocked && !isShowcaseMode}
+      enableDamping={!isSoftwareGl && !cameraLocked}
       dampingFactor={0.07}
       enablePan={false}
-      enableRotate={!isShowcaseMode}
-      enableZoom={!isShowcaseMode}
-      minDistance={9}
-      maxDistance={46}
+      enableRotate={!cameraLocked && !isShowcaseMode}
+      enableZoom={!cameraLocked && !isShowcaseMode}
+      touches={{
+        ONE: THREE.TOUCH.ROTATE,
+        TWO: THREE.TOUCH.DOLLY_PAN,
+      }}
+      minDistance={CAMERA_MIN_DISTANCE}
+      maxDistance={CAMERA_MAX_DISTANCE}
       minPolarAngle={0.08}
       maxPolarAngle={Math.PI * 0.44}
       onStart={() => {
+        if (cameraLocked) return;
         userInteracted.current = true;
         transitionActive.current = false;
+        zoomGoalDistRef.current = null;
       }}
       onChange={() => {
+        if (cameraLocked) return;
         if (isSoftwareGl && !programmaticUpdate.current) invalidate();
       }}
     />
@@ -732,12 +950,18 @@ function MazeBoardScene({
   smartHint,
   pendingWall,
   cameraResetNonce,
+  cameraLocked = false,
+  cameraZoomCommand,
   onCellClick,
   onWallPlace,
   onPreviewWall,
   onInvalidWallAttempt,
   isSoftwareGl,
-}: GameBoard3DProps & { isSoftwareGl: boolean }) {
+  containerRef,
+}: GameBoard3DProps & {
+  isSoftwareGl: boolean;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+}) {
   const { gl, invalidate } = useThree();
   const palette = PALETTES[theme];
 
@@ -1115,7 +1339,10 @@ function MazeBoardScene({
         cameraPreset={cameraPreset}
         activeTurn={gameState.turn}
         cameraResetNonce={cameraResetNonce}
+        cameraLocked={cameraLocked}
+        cameraZoomCommand={cameraZoomCommand}
         isSoftwareGl={isSoftwareGl}
+        containerRef={containerRef}
       />
       <SoftwareRenderPacer
         isSoftwareGl={isSoftwareGl}
@@ -1550,6 +1777,7 @@ export const GameBoard3D: React.FC<GameBoard3DProps> = (props) => {
   const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
   const [contextLost, setContextLost] = useState(false);
   const glCleanupRef = useRef<(() => void) | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return () => {
@@ -1582,7 +1810,8 @@ export const GameBoard3D: React.FC<GameBoard3DProps> = (props) => {
 
   return (
     <div
-      className="w-full h-full absolute inset-0"
+      ref={containerRef}
+      className="w-full h-full absolute inset-0 touch-none"
       data-testid="game-canvas-container"
     >
       <Canvas
@@ -1616,7 +1845,7 @@ export const GameBoard3D: React.FC<GameBoard3DProps> = (props) => {
           };
         }}
       >
-        <MazeBoardScene {...props} isSoftwareGl={isSoftwareGl} />
+        <MazeBoardScene {...props} isSoftwareGl={isSoftwareGl} containerRef={containerRef} />
       </Canvas>
     </div>
   );

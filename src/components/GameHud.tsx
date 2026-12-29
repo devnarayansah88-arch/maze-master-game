@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Camera,
   Lightbulb,
   Move,
   Pause,
@@ -11,6 +10,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { CameraControls } from './CameraControls';
 import type {
   AIDifficulty,
   GameMode,
@@ -43,6 +43,10 @@ export interface GameHudProps {
   onRequestHint?: (player?: Player) => void;
   onDismissHint?: () => void;
   onUndo: () => void;
+  cameraLocked: boolean;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onToggleCameraLock: () => void;
   onResetCamera: () => void;
   onPause: () => void;
   onToggleMute: () => void;
@@ -73,6 +77,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   onRequestHint,
   onDismissHint,
   onUndo,
+  cameraLocked,
+  onZoomIn,
+  onZoomOut,
+  onToggleCameraLock,
   onResetCamera,
   onPause,
   onToggleMute,
@@ -283,17 +291,6 @@ export const GameHud: React.FC<GameHudProps> = ({
           >
             <Undo2 className="w-4 h-4" />
           </button>
-
-          {/* Reset Camera View */}
-          <button
-            type="button"
-            onClick={onResetCamera}
-            aria-label="Reset camera view"
-            title="Reset View"
-            className="min-h-[36px] [@media(max-height:500px)]:min-h-[34px] sm:min-h-[42px] min-w-[38px] sm:min-w-[40px] rounded-xl flex items-center justify-center text-[#d9cfc0] hover:bg-white/10 transition cursor-pointer shrink-0"
-          >
-            <Camera className="w-4 h-4" />
-          </button>
         </div>
       </div>
     );
@@ -424,31 +421,67 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         )}
 
-        {/* Optional Mode / Tournament Round Badge */}
-        {matchBadge && (
-          <div className="w-full flex justify-start">
+        {/* Mobile Portrait Row: optional match badge (left) + Camera Controls (right) above board */}
+        <div className="w-full flex items-center justify-between gap-2">
+          {matchBadge ? (
             <div
-              className="px-2.5 py-1 rounded-lg border border-[#d4a652]/30 text-[11px] font-semibold text-[#d4a652]"
+              className="px-2.5 py-1 rounded-lg border border-[#d4a652]/30 text-[11px] font-semibold text-[#d4a652] truncate min-w-0"
               style={{ backgroundColor: 'rgba(20, 16, 13, 0.88)' }}
             >
               {matchBadge}
             </div>
+          ) : (
+            <div />
+          )}
+
+          <div className="flex md:hidden [@media(max-height:500px)]:hidden shrink-0">
+            <CameraControls
+              orientation="horizontal"
+              cameraLocked={cameraLocked}
+              onZoomIn={onZoomIn}
+              onZoomOut={onZoomOut}
+              onToggleLock={onToggleCameraLock}
+              onResetCamera={onResetCamera}
+            />
           </div>
-        )}
+        </div>
+      </div>
+
+      {/* Desktop & Landscape Right-Edge Camera Controls Rail (always visible regardless of turn) */}
+      <div className="hidden md:flex [@media(max-height:500px)]:flex fixed right-2 sm:right-3.5 top-1/2 -translate-y-1/2 z-20 pointer-events-none">
+        <CameraControls
+          orientation="vertical"
+          cameraLocked={cameraLocked}
+          onZoomIn={onZoomIn}
+          onZoomOut={onZoomOut}
+          onToggleLock={onToggleCameraLock}
+          onResetCamera={onResetCamera}
+        />
       </div>
 
       {/* Bottom Perimeter Area: Validation Notice / Smart Hint / AI Thinking / Turn Label + Blue Control Panel */}
       <div className="w-full px-2 pb-2 sm:px-4 sm:pb-4 [@media(max-height:500px)]:pb-1.5 flex flex-col items-center gap-1.5 [@media(max-height:500px)]:gap-1">
-        {statusNotice && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="px-3.5 py-1.5 rounded-lg border border-[#f87171]/50 text-xs sm:text-sm font-medium text-[#fecaca] shadow-lg text-center max-w-md"
-            style={{ backgroundColor: 'rgba(42, 16, 16, 0.94)' }}
-          >
-            {statusNotice}
-          </div>
-        )}
+        {statusNotice && (() => {
+          const isCameraNotice = statusNotice.startsWith('Camera ');
+          return (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`px-3.5 py-1.5 rounded-lg border text-xs sm:text-sm font-medium shadow-lg text-center max-w-md ${
+                isCameraNotice
+                  ? 'border-[#d4a652]/55 text-[#f8f1e5]'
+                  : 'border-[#f87171]/50 text-[#fecaca]'
+              }`}
+              style={{
+                backgroundColor: isCameraNotice
+                  ? 'rgba(28, 22, 16, 0.94)'
+                  : 'rgba(42, 16, 16, 0.94)',
+              }}
+            >
+              {statusNotice}
+            </div>
+          );
+        })()}
 
         {smartHint && !aiThinking && gameState.winner === null && (
           <div
