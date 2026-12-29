@@ -1,0 +1,25 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+Thumbs.db
+*.log
+.env*
+!.env.example
+
+# Signing keys & private credentials
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+local.properties
+serviceAccountKey*.json
+
+# Local tool / verification artifacts
+.playwright-cli/
+.aistudio/
+
