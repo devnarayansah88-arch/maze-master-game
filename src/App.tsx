@@ -1210,6 +1210,7 @@ export default function App() {
         <SettingsScreen
           settings={settings}
           onChange={setSettings}
+          playerName={profile.name}
           onClose={() => {
             soundEngine.playUiClick();
             setScreen(returnScreen);

@@ -26,3 +26,27 @@ export function detectSoftwareWebGL(): boolean {
     return true;
   }
 }
+
+let cachedLowPower: boolean | null = null;
+
+/**
+ * Heuristic detector for budget/low-memory mobile devices so the renderer can gently
+ * cap pixel ratio (1.5x) and shadow map resolution (512x512) without degrading desktop
+ * or flagship visuals or altering gameplay/layout.
+ */
+export function detectLowPowerDevice(): boolean {
+  if (cachedLowPower !== null) return cachedLowPower;
+  if (typeof navigator === 'undefined') return false;
+  try {
+    const ua = navigator.userAgent || '';
+    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    const cores = navigator.hardwareConcurrency ?? 8;
+    const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+    cachedLowPower = isMobile && (cores <= 4 || mem <= 4);
+    return cachedLowPower;
+  } catch {
+    cachedLowPower = false;
+    return false;
+  }
+}
+

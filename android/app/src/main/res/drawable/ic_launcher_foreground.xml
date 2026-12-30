@@ -1,35 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- MAZE MASTER gold rounded frame centered inside adaptive icon safe zone -->
+
+    <!-- Drop shadow under emblem plate (centered inside 66x66dp safe zone: 21..87) -->
     <path
-        android:pathData="M34,24 L74,24 A10,10 0 0,1 84,34 L84,74 A10,10 0 0,1 74,84 L34,84 A10,10 0 0,1 24,74 L24,34 A10,10 0 0,1 34,24 Z"
-        android:fillColor="#1B1511"
-        android:strokeColor="#D4A652"
-        android:strokeWidth="2.8" />
-    <!-- Gold maze corridor path -->
+        android:fillColor="#66000000"
+        android:pathData="M32,27.5 L76,27.5 Q83,27.5 83,34.5 L83,78.5 Q83,85.5 76,85.5 L32,85.5 Q25,85.5 25,78.5 L25,34.5 Q25,27.5 32,27.5 Z" />
+
+    <!-- Outer beveled gold rim -->
     <path
-        android:pathData="M36,70 L36,38 L56,38 L56,50 L44,50 L44,58 L70,58 L70,70 L52,70"
+        android:pathData="M32,25 L76,25 Q83,25 83,32 L83,76 Q83,83 76,83 L32,83 Q25,83 25,76 L25,32 Q25,25 32,25 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="25"
+                android:startY="25"
+                android:endX="83"
+                android:endY="83">
+                <item android:color="#FCE3A1" android:offset="0" />
+                <item android:color="#D4A652" android:offset="0.5" />
+                <item android:color="#8F6320" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Inner recessed walnut-obsidian maze board (28.5..79.5 = 51x51, 3x3 cells of 17x17) -->
+    <path
+        android:pathData="M32.5,28.5 L75.5,28.5 Q79.5,28.5 79.5,32.5 L79.5,75.5 Q79.5,79.5 75.5,79.5 L32.5,79.5 Q28.5,79.5 28.5,75.5 L28.5,32.5 Q28.5,28.5 32.5,28.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="28.5"
+                android:startY="28.5"
+                android:endX="79.5"
+                android:endY="79.5">
+                <item android:color="#31241A" android:offset="0" />
+                <item android:color="#16100C" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle inner 3x3 board tile grid lines -->
+    <path
         android:fillColor="#00000000"
-        android:strokeColor="#D4A652"
-        android:strokeWidth="3.6"
+        android:strokeColor="#2AD4A652"
+        android:strokeWidth="0.7"
+        android:pathData="M28.5,45.5H79.5 M28.5,62.5H79.5 M45.5,28.5V79.5 M62.5,28.5V79.5" />
+
+    <!-- Maze wall drop shadows along exact grid lines (45.5, 62.5) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#88000000"
+        android:strokeWidth="4.6"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-    <!-- Red player upper path -->
+        android:strokeLineJoin="round"
+        android:pathData="M46,30.5 V47 H32.5 M63,47 H76 M46,64 H63 V77 M32.5,64 H37" />
+
+    <!-- Beveled royal gold maze walls along exact 3x3 grid lines — zero pawn overlap -->
     <path
-        android:pathData="M70,38 L70,50"
         android:fillColor="#00000000"
-        android:strokeColor="#F87171"
-        android:strokeWidth="3.6"
-        android:strokeLineCap="round" />
-    <!-- Red pawn dot -->
+        android:strokeWidth="4.0"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M45.5,29.5 V45.5 H31.5 M62.5,45.5 H75.5 M45.5,62.5 H62.5 V76.5 M31.5,62.5 H36.5">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="28.5"
+                android:startY="28.5"
+                android:endX="79.5"
+                android:endY="79.5">
+                <item android:color="#FCE3A1" android:offset="0" />
+                <item android:color="#D4A652" android:offset="0.52" />
+                <item android:color="#A67427" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp top specular highlight along maze walls -->
     <path
-        android:pathData="M70,36.5 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0"
-        android:fillColor="#F87171" />
-    <!-- Blue pawn dot -->
+        android:fillColor="#00000000"
+        android:strokeColor="#99FFF4D6"
+        android:strokeWidth="1.0"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M45.5,29.5 V44.8 H31.5 M62.5,44.8 H75.5 M45.5,61.8 H62.5 V75.8 M31.5,61.8 H36.5" />
+
+    <!-- Red pawn cleanly centered in top-right cell (71, 37) -->
     <path
-        android:pathData="M36,68.5 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0"
-        android:fillColor="#60A5FA" />
+        android:fillColor="#66000000"
+        android:pathData="M71,32.4 A5.6,5.6 0 1,0 71,43.6 A5.6,5.6 0 1,0 71,32.4 Z" />
+    <path
+        android:pathData="M71,31.6 A5.4,5.4 0 1,0 71,42.4 A5.4,5.4 0 1,0 71,31.6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="69.2"
+                android:centerY="35"
+                android:gradientRadius="7">
+                <item android:color="#FCA5A5" android:offset="0" />
+                <item android:color="#EF4444" android:offset="0.48" />
+                <item android:color="#991B1B" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#BBFEE2E2"
+        android:pathData="M69.2,34 A1.9,1.4 0 1,0 69.2,36.8 A1.9,1.4 0 1,0 69.2,34 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FDE68A"
+        android:strokeWidth="0.9"
+        android:pathData="M71,31.6 A5.4,5.4 0 1,0 71,42.4 A5.4,5.4 0 1,0 71,31.6 Z" />
+
+    <!-- Blue pawn cleanly centered in bottom-left cell (37, 71) -->
+    <path
+        android:fillColor="#66000000"
+        android:pathData="M37,66.4 A5.6,5.6 0 1,0 37,77.6 A5.6,5.6 0 1,0 37,66.4 Z" />
+    <path
+        android:pathData="M37,65.6 A5.4,5.4 0 1,0 37,76.4 A5.4,5.4 0 1,0 37,65.6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="35.2"
+                android:centerY="69"
+                android:gradientRadius="7">
+                <item android:color="#BFDBFE" android:offset="0" />
+                <item android:color="#3B82F6" android:offset="0.48" />
+                <item android:color="#1E3A8A" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#BBDBEAFE"
+        android:pathData="M35.2,68 A1.9,1.4 0 1,0 35.2,70.8 A1.9,1.4 0 1,0 35.2,68 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FDE68A"
+        android:strokeWidth="0.9"
+        android:pathData="M37,65.6 A5.4,5.4 0 1,0 37,76.4 A5.4,5.4 0 1,0 37,65.6 Z" />
+
+    <!-- Center royal gold crown diamond in middle cell (54, 54) -->
+    <path
+        android:fillColor="#F6D58B"
+        android:strokeColor="#7C5314"
+        android:strokeWidth="0.6"
+        android:pathData="M54,49.8 L58.2,54 L54,58.2 L49.8,54 Z" />
+
+    <!-- 4 corner brass rivets on outer gold frame -->
+    <path
+        android:fillColor="#6B4A16"
+        android:pathData="M28.6,27.8 A0.9,0.9 0 1,0 28.6,29.6 A0.9,0.9 0 1,0 28.6,27.8 Z M79.4,27.8 A0.9,0.9 0 1,0 79.4,29.6 A0.9,0.9 0 1,0 79.4,27.8 Z M28.6,78.4 A0.9,0.9 0 1,0 28.6,80.2 A0.9,0.9 0 1,0 28.6,78.4 Z M79.4,78.4 A0.9,0.9 0 1,0 79.4,80.2 A0.9,0.9 0 1,0 79.4,78.4 Z" />
 </vector>

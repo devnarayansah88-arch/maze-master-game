@@ -45,7 +45,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Run unit and regression tests
-        run: npx --no-install tsx --test src/game/rules.test.ts src/game/v2.test.ts src/game/bugfix.test.ts src/game/release.test.ts src/three/cameraControl.test.ts
+        run: npx --no-install tsx --test src/game/rules.test.ts src/game/v2.test.ts src/game/bugfix.test.ts src/game/release.test.ts src/game/feedback.test.ts src/three/cameraControl.test.ts
 
       - name: TypeScript validation
         run: npx --no-install tsc --noEmit

@@ -39,7 +39,7 @@ import {
   worldToWallAnchor,
 } from '../three/boardLayout';
 import { createProceduralTexturePack, type ProceduralTexturePack } from '../three/textures';
-import { detectSoftwareWebGL } from '../three/softwareGl';
+import { detectLowPowerDevice, detectSoftwareWebGL } from '../three/softwareGl';
 import {
   CAMERA_MAX_DISTANCE,
   CAMERA_MIN_DISTANCE,
@@ -582,7 +582,7 @@ function CameraController({
  * Sculpted composite 3D pawn (8 parts: felt pad, brass base ring, LatheGeometry body,
  * brass collar, crown ring, enamel finial gem, contact shadow, and turn halo ring).
  */
-function PawnMesh({
+const PawnMesh = React.memo(function PawnMesh({
   player,
   coord,
   isActiveTurn,
@@ -768,25 +768,25 @@ function PawnMesh({
       </mesh>
     </group>
   );
-}
+});
 
 /**
  * Placed composite wall barrier with animated drop-in transition into the groove slot.
  */
-function PlacedWallMesh({
+const PlacedWallMesh = React.memo(function PlacedWallMesh({
   wall,
-  palette,
   wallBodyGeom,
   wallCapGeom,
+  bodyMat,
+  trimMat,
   isSoftwareGl,
-  isLatest,
 }: {
   wall: Wall;
-  palette: (typeof PALETTES)['walnut'];
   wallBodyGeom: THREE.BufferGeometry;
   wallCapGeom: THREE.BufferGeometry;
+  bodyMat: THREE.Material;
+  trimMat: THREE.Material;
   isSoftwareGl: boolean;
-  isLatest: boolean;
 }) {
   const groupRef = useRef<THREE.Group>(null);
   const progress = useRef(isSoftwareGl ? 1 : 0);
@@ -804,34 +804,27 @@ function PlacedWallMesh({
     }
   });
 
-  const color = wall.owner === 'blue' ? palette.blueWall : palette.redWall;
-  const trim = isLatest ? '#f5d27a' : palette.brass;
-
   return (
     <group
       ref={groupRef}
       position={[wx, isSoftwareGl ? targetY : targetY + 1.45, wz]}
       rotation={[0, wallRotationY(wall.orientation), 0]}
     >
-      <mesh geometry={wallBodyGeom} castShadow={!isSoftwareGl} receiveShadow={!isSoftwareGl}>
-        <meshStandardMaterial color={color} roughness={0.34} metalness={0.18} />
-      </mesh>
+      <mesh
+        geometry={wallBodyGeom}
+        material={bodyMat}
+        castShadow={!isSoftwareGl}
+        receiveShadow={!isSoftwareGl}
+      />
       <mesh
         geometry={wallCapGeom}
+        material={trimMat}
         position={[0, WALL_HEIGHT / 2 - 0.015, 0]}
         castShadow={!isSoftwareGl}
-      >
-        <meshStandardMaterial
-          color={trim}
-          metalness={0.88}
-          roughness={0.22}
-          emissive={isLatest ? '#f59e0b' : '#000000'}
-          emissiveIntensity={isLatest ? 0.22 : 0}
-        />
-      </mesh>
+      />
     </group>
   );
-}
+});
 
 /**
  * 3D Confetti burst using InstancedMesh around the winning pawn.
@@ -958,9 +951,11 @@ function MazeBoardScene({
   onPreviewWall,
   onInvalidWallAttempt,
   isSoftwareGl,
+  isLowPower,
   containerRef,
 }: GameBoard3DProps & {
   isSoftwareGl: boolean;
+  isLowPower: boolean;
   containerRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const { gl, invalidate } = useThree();
@@ -983,8 +978,9 @@ function MazeBoardScene({
 
   const textures: ProceduralTexturePack = useMemo(() => {
     const maxAniso = gl.capabilities?.getMaxAnisotropy?.() ?? 4;
-    return createProceduralTexturePack(Math.min(maxAniso, isSoftwareGl ? 1 : 8));
-  }, [gl, isSoftwareGl]);
+    const cap = isSoftwareGl ? 1 : isLowPower ? 4 : 8;
+    return createProceduralTexturePack(Math.min(maxAniso, cap));
+  }, [gl, isSoftwareGl, isLowPower]);
 
   useEffect(() => () => textures.dispose(), [textures]);
 
@@ -1001,6 +997,10 @@ function MazeBoardScene({
     () => new RoundedBoxGeometry(WALL_THICKNESS, WALL_HEIGHT * 0.72, 0.62, 1, 0.018),
     [],
   );
+  const studGeom = useMemo(() => new THREE.CylinderGeometry(0.11, 0.13, 0.12, 16), []);
+  const legalRingGeom = useMemo(() => new THREE.RingGeometry(0.24, 0.36, 28), []);
+  const legalDiscGeom = useMemo(() => new THREE.CircleGeometry(0.14, 24), []);
+  const legalDiscHoverGeom = useMemo(() => new THREE.CircleGeometry(0.23, 24), []);
 
   useEffect(
     () => () => {
@@ -1008,8 +1008,21 @@ function MazeBoardScene({
       wallBodyGeom.dispose();
       wallCapGeom.dispose();
       reserveWallGeom.dispose();
+      studGeom.dispose();
+      legalRingGeom.dispose();
+      legalDiscGeom.dispose();
+      legalDiscHoverGeom.dispose();
     },
-    [tileGeom, wallBodyGeom, wallCapGeom, reserveWallGeom],
+    [
+      tileGeom,
+      wallBodyGeom,
+      wallCapGeom,
+      reserveWallGeom,
+      studGeom,
+      legalRingGeom,
+      legalDiscGeom,
+      legalDiscHoverGeom,
+    ],
   );
 
   // Shared memoized materials (compiled once instead of 180+ times for fast mobile & software WebGL)
@@ -1083,6 +1096,22 @@ function MazeBoardScene({
       transparent: true,
       opacity: 0.68,
     });
+    const wallTrim = new THREE.MeshStandardMaterial({
+      color: palette.brass,
+      metalness: 0.88,
+      roughness: 0.22,
+    });
+    const wallTrimLatest = new THREE.MeshStandardMaterial({
+      color: '#f5d27a',
+      metalness: 0.88,
+      roughness: 0.22,
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.22,
+    });
+    const makeRingMat = (color: string, opacity: number) =>
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide });
+    const makeDiscMat = (color: string, opacity: number) =>
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity });
     return {
       frame,
       brass,
@@ -1090,8 +1119,22 @@ function MazeBoardScene({
       tileDark,
       blueWall,
       redWall,
+      wallTrim,
+      wallTrimLatest,
       anchorIdle,
       anchorWallMode,
+      legalRingBlue: makeRingMat(palette.blueGlow, 0.78),
+      legalRingBlueHover: makeRingMat(palette.blueGlow, 0.98),
+      legalRingRed: makeRingMat(palette.redGlow, 0.78),
+      legalRingRedHover: makeRingMat(palette.redGlow, 0.98),
+      legalRingJump: makeRingMat('#f59e0b', 0.78),
+      legalRingJumpHover: makeRingMat('#f59e0b', 0.98),
+      legalDiscBlue: makeDiscMat(palette.blueGlow, 0.32),
+      legalDiscBlueHover: makeDiscMat(palette.blueGlow, 0.55),
+      legalDiscRed: makeDiscMat(palette.redGlow, 0.32),
+      legalDiscRedHover: makeDiscMat(palette.redGlow, 0.55),
+      legalDiscJump: makeDiscMat('#fbbf24', 0.32),
+      legalDiscJumpHover: makeDiscMat('#fbbf24', 0.55),
     };
   }, [theme, textures, palette, isSoftwareGl]);
 
@@ -1172,6 +1215,17 @@ function MazeBoardScene({
     for (const m of legalMoves) set.add(`${m.row},${m.col}`);
     return set;
   }, [legalMoves]);
+
+  const legalJumpKeySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of legalMoves) {
+      const kind = classifyPawnMove(gameState, gameState.turn, m);
+      if (kind === 'jump' || kind === 'diagonal') {
+        set.add(`${m.row},${m.col}`);
+      }
+    }
+    return set;
+  }, [legalMoves, gameState]);
 
   const shortestPath = useMemo(() => {
     if (isShowcaseMode || !showPathHint || gameState.winner !== null) return [];
@@ -1333,7 +1387,7 @@ function MazeBoardScene({
         intensity={1.65}
         color="#fff1db"
         castShadow={!isSoftwareGl}
-        shadow-mapSize={[1024, 1024]}
+        shadow-mapSize={isLowPower ? [512, 512] : [1024, 1024]}
         shadow-camera-left={-10}
         shadow-camera-right={10}
         shadow-camera-top={10}
@@ -1463,10 +1517,9 @@ function MazeBoardScene({
               -0.02,
               sz * (totalFrameZ / 2 - 0.32),
             ]}
+            geometry={studGeom}
             material={sharedMats.brass}
-          >
-            <cylinderGeometry args={[0.11, 0.13, 0.12, 16]} />
-          </mesh>
+          />
         ))}
 
         {/* Reserve wall racks (Blue near +Z, Red far -Z) */}
@@ -1493,13 +1546,13 @@ function MazeBoardScene({
 
         {/* 9x9 Playable Grid Tiles */}
         {cells.map((cell) => {
-          const isLegal = legalKeySet.has(`${cell.row},${cell.col}`);
+          const key = `${cell.row},${cell.col}`;
+          const isLegal = legalKeySet.has(key);
           const isHovered =
             hoveredCell !== null &&
             hoveredCell.row === cell.row &&
             hoveredCell.col === cell.col;
-          const moveKind = isLegal ? classifyPawnMove(gameState, gameState.turn, cell) : 'illegal';
-          const isJumpTarget = moveKind === 'jump' || moveKind === 'diagonal';
+          const isJumpTarget = isLegal && legalJumpKeySet.has(key);
 
           return (
             <group key={`${cell.row}-${cell.col}`} position={[cell.x, -0.08, cell.z]}>
@@ -1568,38 +1621,43 @@ function MazeBoardScene({
                 }
               />
 
-              {/* Legal move luminous indicator */}
+              {/* Legal move luminous indicator (shared geometries & materials) */}
               {isLegal && (
                 <group position={[0, 0.092, 0]}>
-                  <mesh rotation={[-Math.PI / 2, 0, 0]}>
-                    <ringGeometry args={[0.24, 0.36, 28]} />
-                    <meshBasicMaterial
-                      color={
-                        isJumpTarget
-                          ? '#f59e0b'
-                          : gameState.turn === 'blue'
-                            ? palette.blueGlow
-                            : palette.redGlow
-                      }
-                      transparent
-                      opacity={isHovered ? 0.98 : 0.78}
-                      side={THREE.DoubleSide}
-                    />
-                  </mesh>
-                  <mesh rotation={[-Math.PI / 2, 0, 0]}>
-                    <circleGeometry args={[isHovered ? 0.23 : 0.14, 24]} />
-                    <meshBasicMaterial
-                      color={
-                        isJumpTarget
-                          ? '#fbbf24'
-                          : gameState.turn === 'blue'
-                            ? palette.blueGlow
-                            : palette.redGlow
-                      }
-                      transparent
-                      opacity={isHovered ? 0.55 : 0.32}
-                    />
-                  </mesh>
+                  <mesh
+                    rotation={[-Math.PI / 2, 0, 0]}
+                    geometry={legalRingGeom}
+                    material={
+                      isJumpTarget
+                        ? isHovered
+                          ? sharedMats.legalRingJumpHover
+                          : sharedMats.legalRingJump
+                        : gameState.turn === 'blue'
+                          ? isHovered
+                            ? sharedMats.legalRingBlueHover
+                            : sharedMats.legalRingBlue
+                          : isHovered
+                            ? sharedMats.legalRingRedHover
+                            : sharedMats.legalRingRed
+                    }
+                  />
+                  <mesh
+                    rotation={[-Math.PI / 2, 0, 0]}
+                    geometry={isHovered ? legalDiscHoverGeom : legalDiscGeom}
+                    material={
+                      isJumpTarget
+                        ? isHovered
+                          ? sharedMats.legalDiscJumpHover
+                          : sharedMats.legalDiscJump
+                        : gameState.turn === 'blue'
+                          ? isHovered
+                            ? sharedMats.legalDiscBlueHover
+                            : sharedMats.legalDiscBlue
+                          : isHovered
+                            ? sharedMats.legalDiscRedHover
+                            : sharedMats.legalDiscRed
+                    }
+                  />
                 </group>
               )}
             </group>
@@ -1722,11 +1780,15 @@ function MazeBoardScene({
           <PlacedWallMesh
             key={`w-${wall.row}-${wall.col}-${wall.orientation}-${idx}`}
             wall={wall}
-            palette={palette}
             wallBodyGeom={wallBodyGeom}
             wallCapGeom={wallCapGeom}
+            bodyMat={wall.owner === 'blue' ? sharedMats.blueWall : sharedMats.redWall}
+            trimMat={
+              !isShowcaseMode && idx === activeWalls.length - 1
+                ? sharedMats.wallTrimLatest
+                : sharedMats.wallTrim
+            }
             isSoftwareGl={isSoftwareGl}
-            isLatest={!isShowcaseMode && idx === activeWalls.length - 1}
           />
         ))}
 
@@ -1786,6 +1848,7 @@ function MazeBoardScene({
 
 export const GameBoard3D: React.FC<GameBoard3DProps> = (props) => {
   const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
+  const isLowPower = useMemo(() => detectLowPowerDevice(), []);
   const [contextLost, setContextLost] = useState(false);
   const glCleanupRef = useRef<(() => void) | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1827,7 +1890,7 @@ export const GameBoard3D: React.FC<GameBoard3DProps> = (props) => {
     >
       <Canvas
         camera={{ fov: 36, near: 0.5, far: 120, position: [0, 11.4, 9.9] }}
-        dpr={isSoftwareGl ? 1 : [1, 2]}
+        dpr={isSoftwareGl ? 1 : isLowPower ? [1, 1.5] : [1, 2]}
         shadows={!isSoftwareGl}
         frameloop={isSoftwareGl ? 'demand' : 'always'}
         gl={{
@@ -1856,7 +1919,12 @@ export const GameBoard3D: React.FC<GameBoard3DProps> = (props) => {
           };
         }}
       >
-        <MazeBoardScene {...props} isSoftwareGl={isSoftwareGl} containerRef={containerRef} />
+        <MazeBoardScene
+          {...props}
+          isSoftwareGl={isSoftwareGl}
+          isLowPower={isLowPower}
+          containerRef={containerRef}
+        />
       </Canvas>
     </div>
   );

@@ -4,10 +4,13 @@ import {
   Award,
   BookOpen,
   Calendar,
+  Check,
   Coins,
+  Copy,
   Cpu,
   History,
   Home,
+  Mail,
   Play,
   RotateCcw,
   Settings as SettingsIcon,
@@ -25,6 +28,7 @@ import {
   type RewardSummary,
 } from '../game/types';
 import { ACHIEVEMENTS, getLevelInfo } from '../game/progression';
+import { FEEDBACK_EMAIL, buildFeedbackMailto } from '../game/feedback';
 import { AvatarBadge } from './AvatarBadge';
 import { MazeMasterLogo } from './MazeMasterLogo';
 
@@ -478,9 +482,63 @@ export const SettingsScreen: React.FC<{
   settings: GameSettings;
   onChange: (next: GameSettings) => void;
   onClose: () => void;
-}> = ({ settings, onChange, onClose }) => {
+  playerName?: string;
+}> = ({ settings, onChange, onClose, playerName }) => {
+  const [copiedEmail, setCopiedEmail] = React.useState(false);
+  const copyTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   const toggle = (key: keyof GameSettings) => {
     onChange({ ...settings, [key]: !settings[key] });
+  };
+
+  const mailtoHref = React.useMemo(
+    () => buildFeedbackMailto({ playerName }),
+    [playerName],
+  );
+
+  const handleCopyEmail = async () => {
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(FEEDBACK_EMAIL);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      // WebView-safe fallback using a temporary readonly textarea
+      try {
+        const el = document.createElement('textarea');
+        el.value = FEEDBACK_EMAIL;
+        el.setAttribute('readonly', '');
+        el.style.position = 'fixed';
+        el.style.opacity = '0';
+        el.style.left = '-9999px';
+        document.body.appendChild(el);
+        el.select();
+        el.setSelectionRange(0, el.value.length);
+        copied = document.execCommand('copy');
+        document.body.removeChild(el);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedEmail(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopiedEmail(false), 2400);
+    }
   };
 
   return (
@@ -588,6 +646,50 @@ export const SettingsScreen: React.FC<{
                 </button>
               </div>
             ))}
+          </div>
+
+          {/* Game Feedback (offline-safe mailto + copy fallback) */}
+          <div className="border-t border-white/10 pt-3 flex flex-col gap-2.5">
+            <div className="text-xs font-semibold text-[#c7baa9]">Game Feedback</div>
+            <a
+              href={mailtoHref}
+              data-testid="send-feedback-btn"
+              className="w-full min-h-[46px] px-4 rounded-xl border border-[#d4a652]/60 bg-[#d4a652]/18 hover:bg-[#d4a652]/28 text-[#f8f1e5] font-display font-bold text-sm flex items-center justify-center gap-2 transition cursor-pointer"
+            >
+              <Mail className="w-4 h-4 text-[#f5d27a] shrink-0" aria-hidden="true" />
+              <span>Send Feedback</span>
+            </a>
+            <div className="rounded-xl border border-white/10 bg-black/25 px-3 py-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] text-[#c7baa9]">
+                  No email app configured? Contact us at:
+                </div>
+                <div
+                  className="text-xs font-semibold text-[#f5d27a] truncate select-all"
+                  data-testid="feedback-email-address"
+                >
+                  {FEEDBACK_EMAIL}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyEmail}
+                data-testid="copy-feedback-email-btn"
+                className="shrink-0 min-h-[38px] px-3 rounded-lg border border-white/15 bg-white/5 hover:bg-white/12 text-xs font-semibold text-[#f8f1e5] flex items-center gap-1.5 transition cursor-pointer"
+              >
+                {copiedEmail ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                    <span className="text-emerald-300">Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-[#c7baa9]" aria-hidden="true" />
+                    <span>Copy Email</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
 
