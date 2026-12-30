@@ -4,6 +4,7 @@ import {
   CAMERA_MAX_DISTANCE,
   CAMERA_MIN_DISTANCE,
   clampCameraDistance,
+  computeFollowTargetZ,
   computePositionAtDistance,
   computeZoomTargetDistance,
   createCameraSnapshot,
@@ -114,3 +115,17 @@ test('shouldTriggerAutoTransition strictly blocks all camera motion while locked
   assert.equal(shouldTriggerAutoTransition(isoBase, { ...isoBase, cameraPreset: 'top' }, false), true);
   assert.equal(shouldTriggerAutoTransition(isoBase, { ...isoBase, width: 844, height: 390 }, false), true);
 });
+
+test('computeFollowTargetZ mirrors controls.target.z symmetrically for Red in Follow Turn mode', () => {
+  // Desktop / landscape aspect (>= 0.75)
+  assert.equal(computeFollowTargetZ(16 / 9, 'player', 'blue'), 0.52);
+  assert.equal(computeFollowTargetZ(16 / 9, 'player', 'red'), -0.52);
+  // Portrait phone aspect (< 0.75)
+  assert.equal(computeFollowTargetZ(390 / 844, 'player', 'blue'), 0.15);
+  assert.equal(computeFollowTargetZ(390 / 844, 'player', 'red'), -0.15);
+  // Non-follow presets keep fixed base target Z regardless of turn
+  assert.equal(computeFollowTargetZ(16 / 9, 'iso', 'red'), 0.52);
+  assert.equal(computeFollowTargetZ(16 / 9, 'top', 'red'), 0.52);
+  assert.equal(computeFollowTargetZ(390 / 844, 'iso', 'red'), 0.15);
+});
+

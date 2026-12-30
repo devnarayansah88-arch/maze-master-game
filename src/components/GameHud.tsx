@@ -123,6 +123,38 @@ export const GameHud: React.FC<GameHudProps> = ({
   // All wall controls (H, V, Rotate, Cancel) live together inside this single panel outside the board.
   const showRedTopControls = isLocalTwoPlayer && !activeIsBlue && isHumanTurn;
   const showBlueBottomControls = activeIsBlue && isHumanTurn;
+  const showSmartHint = Boolean(smartHint && !aiThinking && gameState.winner === null);
+
+  const renderSmartHintBanner = (compact: boolean) => {
+    if (!smartHint) return null;
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className={`pointer-events-auto w-full rounded-xl border border-[#34d399]/55 text-[#d1fae5] shadow-lg flex items-center gap-1.5 ${
+          compact
+            ? 'max-w-[460px] px-2.5 py-1 text-[11px] leading-tight'
+            : 'max-w-md px-3 py-2 text-xs sm:text-sm gap-2'
+        }`}
+        style={{ backgroundColor: 'rgba(6, 40, 30, 0.94)' }}
+      >
+        <Lightbulb className={`${compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-[#34d399] shrink-0`} />
+        <span className={`flex-1 min-w-0 ${compact ? 'truncate' : 'leading-snug'}`}>
+          <strong className="text-[#6ee7b7]">Hint:</strong> {smartHint.reason}
+        </span>
+        {onDismissHint && (
+          <button
+            type="button"
+            onClick={onDismissHint}
+            aria-label="Dismiss hint"
+            className={`${compact ? 'w-6 h-6' : 'w-7 h-7'} rounded-lg flex items-center justify-center text-[#a7f3d0] hover:bg-white/10 shrink-0 cursor-pointer`}
+          >
+            <X className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+          </button>
+        )}
+      </div>
+    );
+  };
 
   // Renders the single unified Control Panel strictly scoped to `player`
   const renderPlayerControlDock = (player: Player) => {
@@ -368,6 +400,13 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           )}
 
+          {/* Compact landscape Smart Hint sits in the empty top-center gap (zero vertical cost, no board overlap) */}
+          {!showRedTopControls && showSmartHint && (
+            <div className="hidden [@media(max-height:500px)]:flex flex-1 justify-center min-w-0 px-1">
+              {renderSmartHintBanner(true)}
+            </div>
+          )}
+
           {/* Right Utility Buttons */}
           <div className="pointer-events-auto shrink-0 flex items-center gap-1.5">
             <button
@@ -483,27 +522,10 @@ export const GameHud: React.FC<GameHudProps> = ({
           );
         })()}
 
-        {smartHint && !aiThinking && gameState.winner === null && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="pointer-events-auto max-w-md w-full px-3 py-2 rounded-xl border border-[#34d399]/55 text-xs sm:text-sm text-[#d1fae5] shadow-lg flex items-center gap-2"
-            style={{ backgroundColor: 'rgba(6, 40, 30, 0.94)' }}
-          >
-            <Lightbulb className="w-4 h-4 text-[#34d399] shrink-0" />
-            <span className="flex-1 leading-snug">
-              <strong className="text-[#6ee7b7]">Hint:</strong> {smartHint.reason}
-            </span>
-            {onDismissHint && (
-              <button
-                type="button"
-                onClick={onDismissHint}
-                aria-label="Dismiss hint"
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-[#a7f3d0] hover:bg-white/10 shrink-0 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
+        {/* Portrait & desktop Smart Hint banner (hidden on compact landscape where it occupies empty dock slots) */}
+        {showSmartHint && (
+          <div className="w-full flex justify-center [@media(max-height:500px)]:hidden">
+            {renderSmartHintBanner(false)}
           </div>
         )}
 
@@ -549,9 +571,14 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         )}
 
-        {/* ONLY Blue's Control Panel (completely hidden during Red's turn and AI's turn) */}
+        {/* ONLY Blue's Control Panel (on compact landscape Red's turn, reuse empty bottom slot for Smart Hint) */}
         <div className="w-full flex justify-center min-h-[46px] [@media(max-height:500px)]:min-h-[38px]">
           {showBlueBottomControls && renderPlayerControlDock('blue')}
+          {showRedTopControls && showSmartHint && (
+            <div className="hidden [@media(max-height:500px)]:flex w-full justify-center items-center px-1">
+              {renderSmartHintBanner(true)}
+            </div>
+          )}
         </div>
       </div>
     </div>

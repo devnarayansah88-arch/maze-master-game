@@ -42,13 +42,79 @@ const INF = 100000;
  */
 function getRecentPositions(state: GameState, player: Player, limit: number = 6): Coord[] {
   const recent: Coord[] = [];
+  if (!Array.isArray(state.history)) return recent;
   for (let i = state.history.length - 1; i >= 0 && recent.length < limit; i--) {
     const entry = state.history[i];
-    if (entry.player === player && entry.action.type === 'move') {
+    if (
+      entry &&
+      entry.player === player &&
+      entry.action &&
+      entry.action.type === 'move' &&
+      isValidCoord(entry.prevPos)
+    ) {
       recent.push(entry.prevPos);
     }
   }
   return recent;
+}
+
+function isValidPlayer(value: unknown): value is Player {
+  return value === 'blue' || value === 'red';
+}
+
+function isValidCoord(value: unknown): value is Coord {
+  if (!value || typeof value !== 'object') return false;
+  const c = value as Partial<Coord>;
+  return (
+    typeof c.row === 'number' &&
+    typeof c.col === 'number' &&
+    Number.isInteger(c.row) &&
+    Number.isInteger(c.col) &&
+    c.row >= 0 &&
+    c.row <= WALL_GRID_SIZE &&
+    c.col >= 0 &&
+    c.col <= WALL_GRID_SIZE
+  );
+}
+
+function isValidWallEntry(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const w = value as { row?: unknown; col?: unknown; orientation?: unknown };
+  return (
+    typeof w.row === 'number' &&
+    typeof w.col === 'number' &&
+    Number.isInteger(w.row) &&
+    Number.isInteger(w.col) &&
+    w.row >= 0 &&
+    w.row < WALL_GRID_SIZE &&
+    w.col >= 0 &&
+    w.col < WALL_GRID_SIZE &&
+    (w.orientation === 'H' || w.orientation === 'V')
+  );
+}
+
+function isValidAIState(state: unknown): state is GameState {
+  if (!state || typeof state !== 'object') return false;
+  const s = state as Partial<GameState>;
+  if (s.winner !== null) return false;
+  if (!isValidPlayer(s.turn)) return false;
+  if (!s.positions || typeof s.positions !== 'object') return false;
+  if (!isValidCoord(s.positions.blue) || !isValidCoord(s.positions.red)) return false;
+  if (s.positions.blue.row === s.positions.red.row && s.positions.blue.col === s.positions.red.col) {
+    return false;
+  }
+  if (!s.wallsLeft || typeof s.wallsLeft !== 'object') return false;
+  if (
+    typeof s.wallsLeft.blue !== 'number' ||
+    !Number.isFinite(s.wallsLeft.blue) ||
+    typeof s.wallsLeft.red !== 'number' ||
+    !Number.isFinite(s.wallsLeft.red)
+  ) {
+    return false;
+  }
+  if (!Array.isArray(s.walls) || !s.walls.every(isValidWallEntry)) return false;
+  if (!Array.isArray(s.history)) return false;
+  return true;
 }
 
 function repetitionPenalty(target: Coord, recent: Coord[]): number {
@@ -525,16 +591,17 @@ export function chooseSafeAIMove(
   difficulty: AIDifficulty,
   rng: () => number = Math.random,
 ): GameAction | null {
-  if (state.winner !== null) return null;
+  if (!isValidAIState(state)) return null;
   const aiPlayer = state.turn;
+  const safeRng = typeof rng === 'function' ? rng : Math.random;
   let chosen: GameAction | null = null;
 
   switch (difficulty) {
     case 'easy':
-      chosen = chooseEasyMove(state, aiPlayer, rng);
+      chosen = chooseEasyMove(state, aiPlayer, safeRng);
       break;
     case 'medium':
-      chosen = chooseMediumMove(state, aiPlayer, rng);
+      chosen = chooseMediumMove(state, aiPlayer, safeRng);
       break;
     case 'hard': {
       const bothEmpty = state.wallsLeft.blue <= 0 && state.wallsLeft.red <= 0;
@@ -544,7 +611,7 @@ export function chooseSafeAIMove(
         bothEmpty ? 4 : 2,
         state.wallsLeft[aiPlayer] > 0 ? 10 : 0,
         bothEmpty ? 0 : 5,
-        rng,
+        safeRng,
       );
       break;
     }
@@ -557,10 +624,12 @@ export function chooseSafeAIMove(
         depth,
         state.wallsLeft[aiPlayer] > 0 ? 10 : 0,
         totalWallsLeft === 0 ? 0 : 4,
-        rng,
+        safeRng,
       );
       break;
     }
+    default:
+      return null;
   }
 
   // Strictly block any wall action if AI has zero walls left

@@ -16,6 +16,7 @@ export interface ProceduralTexturePack {
   tileBump: THREE.CanvasTexture;
   obsidianMap: THREE.CanvasTexture;
   obsidianTileMap: THREE.CanvasTexture;
+  themedTileMap: THREE.CanvasTexture;
   jungleFrameMap: THREE.CanvasTexture;
   iceFrameMap: THREE.CanvasTexture;
   lavaFrameMap: THREE.CanvasTexture;
@@ -280,6 +281,13 @@ export function createProceduralTexturePack(maxAnisotropy: number): ProceduralTe
     606,
     false,
   );
+  const themedTileMap = makeStoneTileTexture(
+    '#f2f2f2',
+    'rgba(180, 180, 180, 0.10)',
+    'rgba(255, 255, 255, 0.14)',
+    607,
+    false,
+  );
   const jungleFrameMap = makeThemedFrameTexture(
     '#233726',
     'rgba(64, 108, 62, 0.25)',
@@ -319,6 +327,7 @@ export function createProceduralTexturePack(maxAnisotropy: number): ProceduralTe
     tileBump,
     obsidianMap,
     obsidianTileMap,
+    themedTileMap,
     jungleFrameMap,
     iceFrameMap,
     lavaFrameMap,
@@ -338,6 +347,7 @@ export function createProceduralTexturePack(maxAnisotropy: number): ProceduralTe
     tileBump,
     obsidianMap,
     obsidianTileMap,
+    themedTileMap,
     jungleFrameMap,
     iceFrameMap,
     lavaFrameMap,

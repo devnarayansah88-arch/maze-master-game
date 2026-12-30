@@ -239,3 +239,53 @@ test('zero-wall full race completes decisively without oscillation across all 4 
     assert.ok(s.winner !== null, `${diff} zero-wall race failed to finish within 40 turns`);
   }
 });
+
+test('chooseSafeAIMove safely handles null, undefined, missing positions, incomplete player data, valid, and zero-wall states', () => {
+  const difficulties: AIDifficulty[] = ['easy', 'medium', 'hard', 'expert'];
+
+  const malformedInputs: unknown[] = [
+    null,
+    undefined,
+    {},
+    { winner: null, turn: 'blue' }, // missing positions, walls, wallsLeft, history
+    { ...createInitialGameState(0), positions: undefined },
+    { ...createInitialGameState(0), positions: { blue: { row: 8, col: 4 } } }, // missing red
+    { ...createInitialGameState(0), positions: { blue: { row: 99, col: 4 }, red: { row: 0, col: 4 } } }, // out-of-bounds
+    { ...createInitialGameState(0), positions: { blue: { row: 4, col: 4 }, red: { row: 4, col: 4 } } }, // overlapping
+    { ...createInitialGameState(0), turn: 'green' }, // invalid turn
+    { ...createInitialGameState(0), wallsLeft: { blue: Number.NaN, red: 10 } }, // NaN wallsLeft
+    { ...createInitialGameState(0), wallsLeft: { blue: 10 } }, // incomplete wallsLeft
+    { ...createInitialGameState(0), walls: null },
+    { ...createInitialGameState(0), walls: [{ row: 2, col: 2, orientation: 'X' }] }, // bad orientation
+    { ...createInitialGameState(0), history: null },
+  ];
+
+  for (const diff of difficulties) {
+    for (const bad of malformedInputs) {
+      assert.equal(
+        chooseSafeAIMove(bad as GameState, diff),
+        null,
+        `${diff} should return null for malformed input ${JSON.stringify(bad)}`,
+      );
+    }
+    // Invalid difficulty returns null safely
+    assert.equal(
+      chooseSafeAIMove(createInitialGameState(0), 'invalid' as AIDifficulty),
+      null,
+    );
+
+    // Valid normal state returns legal action
+    const normalState = createInitialGameState(0);
+    const normalAction = chooseSafeAIMove(normalState, diff, seededRng(42));
+    assert.ok(normalAction !== null, `${diff} should return an action on valid state`);
+    assert.equal(isActionLegal(normalState, normalAction, normalState.turn), true);
+
+    // Valid zero-wall state strictly returns legal pawn move
+    const zeroWallState = makeState({ wallsLeft: { blue: 0, red: 0 }, turn: 'red' });
+    const zeroAction = chooseSafeAIMove(zeroWallState, diff, seededRng(42));
+    assert.ok(zeroAction !== null, `${diff} should return an action on zero-wall state`);
+    assert.equal(zeroAction.type, 'move');
+    assert.equal(isActionLegal(zeroWallState, zeroAction, 'red'), true);
+  }
+});
+

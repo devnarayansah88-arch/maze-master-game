@@ -43,6 +43,7 @@ import { detectSoftwareWebGL } from '../three/softwareGl';
 import {
   CAMERA_MAX_DISTANCE,
   CAMERA_MIN_DISTANCE,
+  computeFollowTargetZ,
   computePositionAtDistance,
   computeZoomTargetDistance,
   createCameraSnapshot,
@@ -187,8 +188,8 @@ const PALETTES = {
     brass: '#e08b3e',
     brassRough: 0.26,
     table: '#240f0c',
-    tileLight: '#6e524a',
-    tileDark: '#473430',
+    tileLight: '#8c442d',
+    tileDark: '#59291d',
     bluePawn: '#1264ff',
     bluePawnDeep: '#0a43c2',
     blueEmissive: '#0e52e8',
@@ -208,8 +209,8 @@ const PALETTES = {
     brass: '#c4b5fd',
     brassRough: 0.2,
     table: '#0e0d24',
-    tileLight: '#383668',
-    tileDark: '#232049',
+    tileLight: '#5a529e',
+    tileDark: '#36306c',
     bluePawn: '#1268ff',
     bluePawnDeep: '#0a44c4',
     blueEmissive: '#0e56eb',
@@ -521,7 +522,7 @@ function CameraController({
 
     if (transitionActive.current && !userInteracted.current) {
       const target = computeTargetPos(aspect, cameraPreset, activeTurn, false);
-      const lookZ = aspect < 0.75 ? 0.15 : 0.52;
+      const lookZ = computeFollowTargetZ(aspect, cameraPreset, activeTurn);
       const alpha = isSoftwareGl ? 1.0 : 1 - Math.exp(-5.5 * dt);
       camera.position.lerp(target, alpha);
       if (controls) {
@@ -1038,16 +1039,26 @@ function MazeBoardScene({
       metalness: 0.9,
       roughness: palette.brassRough,
     });
+    const tileLightMap = isWalnut
+      ? textures.tileLightMap
+      : theme === 'obsidian'
+        ? textures.obsidianTileMap
+        : textures.themedTileMap;
+    const tileDarkMap = isWalnut
+      ? textures.tileDarkMap
+      : theme === 'obsidian'
+        ? textures.obsidianTileMap
+        : textures.themedTileMap;
     const tileLight = new THREE.MeshStandardMaterial({
       color: palette.tileLight,
-      map: isWalnut ? textures.tileLightMap : textures.obsidianTileMap,
+      map: tileLightMap,
       ...(!isSoftwareGl ? { bumpMap: textures.tileBump, bumpScale: 0.012 } : {}),
       roughness: theme === 'ice' ? 0.22 : isWalnut ? 0.58 : 0.44,
       metalness: theme === 'galaxy' ? 0.32 : theme === 'ice' ? 0.16 : 0.06,
     });
     const tileDark = new THREE.MeshStandardMaterial({
       color: palette.tileDark,
-      map: isWalnut ? textures.tileDarkMap : textures.obsidianTileMap,
+      map: tileDarkMap,
       ...(!isSoftwareGl ? { bumpMap: textures.tileBump, bumpScale: 0.012 } : {}),
       roughness: theme === 'ice' ? 0.28 : isWalnut ? 0.64 : 0.48,
       metalness: theme === 'galaxy' ? 0.36 : theme === 'ice' ? 0.18 : 0.08,

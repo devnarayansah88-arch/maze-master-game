@@ -147,3 +147,16 @@ export function shouldTriggerAutoTransition(
   }
   return false;
 }
+
+/**
+ * Computes symmetric look-at target Z so Follow Turn mirrors framing cleanly between Blue (+Z) and Red (-Z).
+ */
+export function computeFollowTargetZ(
+  aspect: number,
+  cameraPreset: string,
+  activeTurn: string,
+): number {
+  const baseZ = aspect < 0.75 ? 0.15 : 0.52;
+  return cameraPreset === 'player' && activeTurn === 'red' ? -baseZ : baseZ;
+}
+
