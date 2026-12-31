@@ -1,21 +1,27 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
+# Minimal, evidence-based ProGuard/R8 rules for MAZE MASTER (release).
 #
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Already covered automatically by AAR consumer rules (not duplicated here):
+# - @capacitor/android ships consumerProguardFiles 'proguard-rules.pro' covering
+#   @CapacitorPlugin, extends com.getcapacitor.Plugin, annotations, callbacks, and Cordova.
+# - com.google.android.gms:play-services-ads and com.google.android.ump:user-messaging-platform
+#   package their own consumer ProGuard/R8 rules inside their AARs.
+#
+# Note: @capacitor-community/admob@8.5.1 does not declare consumerProguardFiles,
+# so we explicitly preserve its plugin bridge entry point below.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Main launcher activity referenced by AndroidManifest.xml
+-keep public class com.mazemaster.game.MainActivity {
+    public <init>();
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Capacitor AdMob plugin entry point invoked via reflection from Capacitor bridge
+-keep @com.getcapacitor.annotation.CapacitorPlugin public class com.getcapacitor.community.admob.AdMob {
+    @com.getcapacitor.PluginMethod public <methods>;
+    @com.getcapacitor.annotation.PermissionCallback <methods>;
+    @com.getcapacitor.annotation.ActivityCallback <methods>;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Preserve line numbers for Play Console mapping.txt crash deobfuscation
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+

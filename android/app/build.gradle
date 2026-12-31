@@ -1,5 +1,25 @@
 apply plugin: 'com.android.application'
 
+def mazeStoreFile = System.getenv('MAZE_STORE_FILE')
+def mazeStorePassword = System.getenv('MAZE_STORE_PASSWORD')
+def mazeKeyAlias = System.getenv('MAZE_KEY_ALIAS')
+def mazeKeyPassword = System.getenv('MAZE_KEY_PASSWORD')
+
+def signingEnvMap = [
+    MAZE_STORE_FILE: mazeStoreFile,
+    MAZE_STORE_PASSWORD: mazeStorePassword,
+    MAZE_KEY_ALIAS: mazeKeyAlias,
+    MAZE_KEY_PASSWORD: mazeKeyPassword,
+]
+def missingSigningEnvVars = signingEnvMap.findAll { k, v -> v == null || v.trim().isEmpty() }.keySet() as List<String>
+def hasAllSigningEnv = missingSigningEnvVars.isEmpty()
+def hasPartialSigningEnv = !hasAllSigningEnv && missingSigningEnvVars.size() < signingEnvMap.size()
+def resolvedStoreFile = hasAllSigningEnv ? file(mazeStoreFile) : null
+def hasValidReleaseSigning = hasAllSigningEnv && resolvedStoreFile.exists()
+
+def allowUnsignedRelease = project.hasProperty('allowUnsignedRelease') && project.property('allowUnsignedRelease').toString().toBoolean()
+def enableReleaseMinify = project.hasProperty('enableReleaseMinify') && project.property('enableReleaseMinify').toString().toBoolean()
+
 android {
     namespace = "com.mazemaster.game"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -16,11 +36,55 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasValidReleaseSigning) {
+            release {
+                storeFile resolvedStoreFile
+                storePassword mazeStorePassword
+                keyAlias mazeKeyAlias
+                keyPassword mazeKeyPassword
+                enableV1Signing true
+                enableV2Signing true
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // Opt-in via -PenableReleaseMinify=true once verified on a real Android SDK/device build.
+            minifyEnabled enableReleaseMinify
+            shrinkResources enableReleaseMinify
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasValidReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
+    }
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    def needsReleaseBuild = taskGraph.allTasks.any { task ->
+        task.path == ':app:assembleRelease' ||
+        task.path == ':app:bundleRelease' ||
+        task.path == ':app:packageRelease' ||
+        task.path == ':app:signReleaseBundle'
+    }
+    if (!needsReleaseBuild) {
+        return
+    }
+    if (hasPartialSigningEnv) {
+        throw new GradleException(
+            "Incomplete release signing configuration. Missing environment variable(s): ${missingSigningEnvVars.join(', ')}. Never pass credentials on the command line or in Gradle files."
+        )
+    }
+    if (hasAllSigningEnv && !resolvedStoreFile.exists()) {
+        throw new GradleException(
+            "Release signing configuration error: MAZE_STORE_FILE does not point to an existing keystore file."
+        )
+    }
+    if (!hasValidReleaseSigning && !allowUnsignedRelease) {
+        throw new GradleException(
+            "Release signing credentials are not configured. Set MAZE_STORE_FILE, MAZE_STORE_PASSWORD, MAZE_KEY_ALIAS, and MAZE_KEY_PASSWORD via environment/GitHub Secrets, or explicitly pass -PallowUnsignedRelease=true for an unsigned release build."
+        )
     }
 }
 
