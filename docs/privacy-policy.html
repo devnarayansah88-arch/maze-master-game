@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — MAZE MASTER</title>
+    <meta name="description" content="Privacy Policy for MAZE MASTER explaining local device storage, Google Mobile Ads / UMP SDK processing, consent, retention, and user choices." />
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 32px 16px 56px;
+        background: #14110f;
+        color: #f5efe6;
+        font-family: "Roboto", "Segoe UI", system-ui, -apple-system, sans-serif;
+        line-height: 1.65;
+      }
+      main {
+        max-width: 780px;
+        margin: 0 auto;
+        background: #1d1713;
+        border: 1px solid rgba(212, 166, 82, 0.35);
+        border-radius: 16px;
+        padding: 32px 24px;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 1.85rem;
+        color: #f8f1e5;
+      }
+      .meta {
+        color: #d4a652;
+        font-size: 0.9rem;
+        margin-bottom: 24px;
+      }
+      h2 {
+        margin: 24px 0 8px;
+        font-size: 1.15rem;
+        color: #f5d27a;
+      }
+      p, li {
+        color: #dfd4c5;
+        margin: 0 0 10px;
+      }
+      ul {
+        margin: 0 0 14px;
+        padding-left: 20px;
+      }
+      a {
+        color: #f5d27a;
+      }
+      .nav {
+        margin-top: 28px;
+        padding-top: 16px;
+        border-top: 1px solid rgba(255, 255, 255, 0.12);
+        font-size: 0.9rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Privacy Policy — MAZE MASTER</h1>
+      <div class="meta">Last updated: December 31, 2026</div>
+
+      <h2>1. Overview</h2>
+      <p>MAZE MASTER ("the Game") is a 3D strategy board game developed as an independent app. This Privacy Policy explains accurately what data stays on your device, what data may be processed by third-party advertising and consent SDKs on Android, and what privacy choices you have.</p>
+      <p>MAZE MASTER does not operate its own user-account server, cloud save database, or custom analytics backend.</p>
+
+      <h2>2. Local Game Data Stored on Your Device</h2>
+      <p>To save your preferences and progress offline, MAZE MASTER stores the following data strictly in local device storage (<code>localStorage</code>):</p>
+      <ul>
+        <li><strong>Settings</strong> (<code>maze-master-settings-v1</code>): board theme, camera view preset, sound effects, background music, legal move highlight, and shortest path guide toggles.</li>
+        <li><strong>Player Profile &amp; Progression</strong> (<code>maze-master-profile-v2</code>): optional player display name (up to 18 characters), chosen avatar, XP, level, coins, match win/loss statistics, win streaks, walls placed count, achievements, daily challenge completions, and rewarded match IDs.</li>
+        <li><strong>Match Replays</strong> (<code>maze-master-replays-v2</code>): saved local match move histories for replay playback.</li>
+        <li><strong>Tournament State</strong> (<code>maze-master-tournament-v2</code>): active local or AI tournament progress and round results.</li>
+      </ul>
+
+      <h2>3. Advertising &amp; Consent SDK Data (Android App)</h2>
+      <p>The Android version of MAZE MASTER integrates the Google Mobile Ads SDK (AdMob, via <code>@capacitor-community/admob</code>) and the Google User Messaging Platform (UMP) SDK to support voluntary rewarded video ads (for unlocking a Smart Hint) and occasional post-match interstitial ads.</p>
+      <p>When the Android app requests consent information or ads, Google and its advertising partners may automatically collect and process data including:</p>
+      <ul>
+        <li>Device or other identifiers, such as the Android Advertising ID.</li>
+        <li>IP address and approximate location derived from IP address.</li>
+        <li>App and ad interaction information (such as ad impressions, views, clicks, and reward completions).</li>
+        <li>Diagnostics and performance information (such as SDK error codes and crash/latency diagnostics).</li>
+      </ul>
+
+      <h2>4. Network Permissions &amp; Offline Play</h2>
+      <p>The Android app includes the <code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code> permissions merged by the AdMob plugin solely for consent checks and loading advertisements. Core maze gameplay, local multiplayer, AI matches, daily challenges, tournaments, replays, and settings work offline without requiring an internet connection.</p>
+
+      <h2>5. Player Feedback Emails</h2>
+      <p>If you tap "Send Feedback" in Settings, the app opens your own email client with an editable draft addressed to <a href="mailto:devnarayansah88@gmail.com">devnarayansah88@gmail.com</a>. It may pre-fill your optional display name and the game version. MAZE MASTER never sends feedback automatically or attaches hidden telemetry.</p>
+
+      <h2>6. Consent &amp; Your Privacy Choices</h2>
+      <p>In regions where consent is required (including the EEA, UK, and Switzerland), the Google UMP SDK may present a consent prompt before ad requests are made. When production ads are enabled, ad requests are blocked unless consent status allows them.</p>
+      <ul>
+        <li><strong>In-app Privacy Options:</strong> When required by the Google UMP SDK on Android, a "Privacy Options" button appears in Settings so you can review or update your advertising consent choices at any time.</li>
+        <li><strong>Android Advertising ID:</strong> You can reset or delete your Advertising ID in your Android device Settings under Privacy / Ads.</li>
+        <li><strong>Local Data Deletion:</strong> You can remove all locally saved profile, settings, replay, and tournament data by clearing the app storage in Android Settings or uninstalling the app.</li>
+      </ul>
+
+      <h2>7. Data Retention &amp; Third-Party Policies</h2>
+      <p>Local game data remains on your device until you clear app storage or uninstall MAZE MASTER. Any data collected or processed by Google Mobile Ads / UMP is handled and retained under Google’s own privacy policies and terms:</p>
+      <ul>
+        <li><a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a></li>
+        <li><a href="https://policies.google.com/technologies/ads" target="_blank" rel="noopener noreferrer">Google Advertising Technologies</a></li>
+      </ul>
+
+      <h2>8. Children’s Privacy</h2>
+      <p>MAZE MASTER is not directed to children under 13 (or the applicable age of digital consent in your jurisdiction) for personalized advertising. If you believe a child has provided personal information through feedback email, please contact us to request deletion.</p>
+
+      <h2>9. Changes &amp; Contact</h2>
+      <p>This policy may be updated when app features or SDKs change. The latest update date is December 31, 2026.</p>
+      <p>For privacy questions or requests, contact: <a href="mailto:devnarayansah88@gmail.com">devnarayansah88@gmail.com</a>.</p>
+
+      <div class="nav">
+        <a href="./index.html">Legal Home</a>
+        <a href="./terms-of-service.html">Terms of Service</a>
+      </div>
+    </main>
+  </body>
+</html>

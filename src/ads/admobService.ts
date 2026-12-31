@@ -19,6 +19,8 @@ import {
   type ResolvedAdMobConfig,
 } from './admobConfig';
 
+export type PrivacyOptionsRequirementStatusValue = 'REQUIRED' | 'NOT_REQUIRED' | 'UNKNOWN';
+
 const LOG_PREFIX = '[MAZE_MASTER][AdMob]';
 
 export interface RewardedHintResult {
@@ -52,12 +54,18 @@ export interface AdMobDiagnosticsSnapshot {
   consentChecked: boolean;
   consentStatus: string | null;
   isConsentFormAvailable: boolean | null;
+  privacyOptionsRequirementStatus: PrivacyOptionsRequirementStatusValue;
   canRequestAds: boolean;
   consentReason: string | null;
   requestNpa: boolean | undefined;
   rewardedLoaded: boolean;
   interstitialLoaded: boolean;
   lastError: AdMobErrorDetail | null;
+}
+
+export interface PrivacyOptionsResult {
+  ok: boolean;
+  errorMessage?: string;
 }
 
 function getBuildAdMobConfig(): ResolvedAdMobConfig {
@@ -104,6 +112,10 @@ class MazeMasterAdMobService {
   private consentChecked = false;
   private consentStatus: string | null = null;
   private isConsentFormAvailable: boolean | null = null;
+  private privacyOptionsStatus: PrivacyOptionsRequirementStatusValue = 'UNKNOWN';
+  private readonly privacyOptionsListeners = new Set<
+    (status: PrivacyOptionsRequirementStatusValue) => void
+  >();
   private canRequestAds = false;
   private consentReason: string | null = null;
   private requestNpa: boolean | undefined = undefined;
@@ -115,6 +127,37 @@ class MazeMasterAdMobService {
   private diagnosticListenersRegistered = false;
   private lastError: AdMobErrorDetail | null = null;
   private interstitialState: InterstitialFrequencyState = createInitialInterstitialState();
+
+  private setPrivacyOptionsStatus(next?: string | null): void {
+    const normalized: PrivacyOptionsRequirementStatusValue =
+      next === 'REQUIRED'
+        ? 'REQUIRED'
+        : next === 'NOT_REQUIRED'
+          ? 'NOT_REQUIRED'
+          : 'UNKNOWN';
+    if (normalized === this.privacyOptionsStatus) return;
+    this.privacyOptionsStatus = normalized;
+    for (const listener of this.privacyOptionsListeners) {
+      listener(normalized);
+    }
+  }
+
+  public getPrivacyOptionsStatus(): PrivacyOptionsRequirementStatusValue {
+    return this.privacyOptionsStatus;
+  }
+
+  public isPrivacyOptionsRequired(): boolean {
+    return isAndroidNative() && this.privacyOptionsStatus === 'REQUIRED';
+  }
+
+  public onPrivacyOptionsStatusChange(
+    listener: (status: PrivacyOptionsRequirementStatusValue) => void,
+  ): () => void {
+    this.privacyOptionsListeners.add(listener);
+    return () => {
+      this.privacyOptionsListeners.delete(listener);
+    };
+  }
 
   private logInfo(message: string, data?: Record<string, unknown>): void {
     if (data) {
@@ -171,6 +214,7 @@ class MazeMasterAdMobService {
       consentChecked: this.consentChecked,
       consentStatus: this.consentStatus,
       isConsentFormAvailable: this.isConsentFormAvailable,
+      privacyOptionsRequirementStatus: this.privacyOptionsStatus,
       canRequestAds: this.canRequestAds,
       consentReason: this.consentReason,
       requestNpa: this.requestNpa,
@@ -274,6 +318,7 @@ class MazeMasterAdMobService {
           formAvailable = Boolean(consentInfo.isConsentFormAvailable);
           this.consentStatus = String(consentInfo.status);
           this.isConsentFormAvailable = formAvailable;
+          this.setPrivacyOptionsStatus(consentInfo.privacyOptionsRequirementStatus);
           this.logInfo('UMP requestConsentInfo result', {
             status: consentInfo.status,
             isConsentFormAvailable: consentInfo.isConsentFormAvailable,
@@ -288,6 +333,7 @@ class MazeMasterAdMobService {
             this.logInfo('Showing UMP consent form');
             consentInfo = await AdMob.showConsentForm();
             this.consentStatus = String(consentInfo.status);
+            this.setPrivacyOptionsStatus(consentInfo.privacyOptionsRequirementStatus);
             this.logInfo('UMP consent form result', {
               status: consentInfo.status,
               canRequestAds: consentInfo.canRequestAds,
@@ -341,6 +387,68 @@ class MazeMasterAdMobService {
 
     this.initPromise = attempt;
     return attempt;
+  }
+
+  /**
+   * Opens Google's UMP Privacy Options form so players can review or change
+   * their ad consent choices when required by the SDK. Never reports fake success.
+   */
+  public async showPrivacyOptionsForm(): Promise<PrivacyOptionsResult> {
+    if (!isAndroidNative()) {
+      return {
+        ok: false,
+        errorMessage: 'Privacy options are only available in the Android app.',
+      };
+    }
+
+    try {
+      if (!this.initialized) {
+        await this.initialize();
+      }
+      this.logInfo(`Showing UMP privacy options form [${this.modeLabel} MODE]`);
+      await AdMob.showPrivacyOptionsForm();
+
+      // Re-query consent state after the form closes so gating stays accurate
+      const consentInfo = await AdMob.requestConsentInfo();
+      const formAvailable = Boolean(consentInfo.isConsentFormAvailable);
+      this.consentStatus = String(consentInfo.status);
+      this.isConsentFormAvailable = formAvailable;
+      this.setPrivacyOptionsStatus(consentInfo.privacyOptionsRequirementStatus);
+
+      const gate = evaluateAdRequestPermission({
+        isTesting: this.config.isTesting,
+        canRequestAds: Boolean(consentInfo.canRequestAds),
+        isConsentFormAvailable: formAvailable,
+        consentError: false,
+      });
+      this.canRequestAds = gate.allowAdRequests;
+      this.requestNpa = this.config.isTesting ? gate.npa : undefined;
+      this.consentReason = gate.reason;
+
+      this.logInfo(`UMP privacy options updated [${this.modeLabel} MODE]`, {
+        status: consentInfo.status,
+        canRequestAds: consentInfo.canRequestAds,
+        privacyOptionsRequirementStatus: consentInfo.privacyOptionsRequirementStatus,
+        allowAdRequests: gate.allowAdRequests,
+        reason: gate.reason,
+      });
+
+      if (this.canRequestAds) {
+        void this.preloadRewarded();
+        void this.preloadInterstitial();
+      } else {
+        this.rewardedLoaded = false;
+        this.interstitialLoaded = false;
+      }
+
+      return { ok: true };
+    } catch (err) {
+      const detail = this.recordError('consent', err);
+      return {
+        ok: false,
+        errorMessage: detail.message || 'Unable to open privacy options right now.',
+      };
+    }
   }
 
   public preloadRewarded(): Promise<boolean> {

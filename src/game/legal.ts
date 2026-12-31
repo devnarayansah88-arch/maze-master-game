@@ -1,0 +1,149 @@
+/**
+ * Accurate legal documents for MAZE MASTER (in-app offline modal content).
+ * Mirrors docs/privacy-policy.html and docs/terms-of-service.html for GitHub Pages hosting.
+ */
+
+export const LEGAL_LAST_UPDATED = 'December 31, 2026';
+export const LEGAL_CONTACT_EMAIL = 'devnarayansah88@gmail.com';
+
+export interface LegalSection {
+  heading: string;
+  paragraphs: string[];
+  bullets?: string[];
+}
+
+export const PRIVACY_POLICY_SECTIONS: LegalSection[] = [
+  {
+    heading: '1. Overview',
+    paragraphs: [
+      'MAZE MASTER ("the Game") is a 3D strategy board game developed as an independent app. This Privacy Policy explains accurately what data stays on your device, what data may be processed by third-party advertising and consent SDKs on Android, and what privacy choices you have.',
+      'MAZE MASTER does not operate its own user-account server, cloud save database, or custom analytics backend.',
+    ],
+  },
+  {
+    heading: '2. Local Game Data Stored on Your Device',
+    paragraphs: [
+      'To save your preferences and progress offline, MAZE MASTER stores the following data strictly in local device storage (localStorage):',
+    ],
+    bullets: [
+      'Settings (maze-master-settings-v1): board theme, camera view preset, sound effects, background music, legal move highlight, and shortest path guide toggles.',
+      'Player Profile & Progression (maze-master-profile-v2): optional player display name (up to 18 characters), chosen avatar, XP, level, coins, match win/loss statistics, win streaks, walls placed count, achievements, daily challenge completions, and rewarded match IDs.',
+      'Match Replays (maze-master-replays-v2): saved local match move histories for replay playback.',
+      'Tournament State (maze-master-tournament-v2): active local or AI tournament progress and round results.',
+    ],
+  },
+  {
+    heading: '3. Advertising & Consent SDK Data (Android App)',
+    paragraphs: [
+      'The Android version of MAZE MASTER integrates the Google Mobile Ads SDK (AdMob, via @capacitor-community/admob) and the Google User Messaging Platform (UMP) SDK to support voluntary rewarded video ads (for unlocking a Smart Hint) and occasional post-match interstitial ads.',
+      'When the Android app requests consent information or ads, Google and its advertising partners may automatically collect and process data including:',
+    ],
+    bullets: [
+      'Device or other identifiers, such as the Android Advertising ID.',
+      'IP address and approximate location derived from IP address.',
+      'App and ad interaction information (such as ad impressions, views, clicks, and reward completions).',
+      'Diagnostics and performance information (such as SDK error codes and crash/latency diagnostics).',
+    ],
+  },
+  {
+    heading: '4. Network Permissions & Offline Play',
+    paragraphs: [
+      'The Android app includes the INTERNET and ACCESS_NETWORK_STATE permissions merged by the AdMob plugin solely for consent checks and loading advertisements. Core maze gameplay, local multiplayer, AI matches, daily challenges, tournaments, replays, and settings work offline without requiring an internet connection.',
+    ],
+  },
+  {
+    heading: '5. Player Feedback Emails',
+    paragraphs: [
+      'If you tap "Send Feedback" in Settings, the app opens your own email client with an editable draft addressed to devnarayansah88@gmail.com. It may pre-fill your optional display name and the game version. MAZE MASTER never sends feedback automatically or attaches hidden telemetry.',
+    ],
+  },
+  {
+    heading: '6. Consent & Your Privacy Choices',
+    paragraphs: [
+      'In regions where consent is required (including the EEA, UK, and Switzerland), the Google UMP SDK may present a consent prompt before ad requests are made. When production ads are enabled, ad requests are blocked unless consent status allows them.',
+    ],
+    bullets: [
+      'In-app Privacy Options: When required by the Google UMP SDK on Android, a "Privacy Options" button appears in Settings so you can review or update your advertising consent choices at any time.',
+      'Android Advertising ID: You can reset or delete your Advertising ID in your Android device Settings under Privacy / Ads.',
+      'Local Data Deletion: You can remove all locally saved profile, settings, replay, and tournament data by clearing the app storage in Android Settings or uninstalling the app.',
+    ],
+  },
+  {
+    heading: '7. Data Retention & Third-Party Policies',
+    paragraphs: [
+      'Local game data remains on your device until you clear app storage or uninstall MAZE MASTER. Any data collected or processed by Google Mobile Ads / UMP is handled and retained under Google’s own privacy policies and terms (https://policies.google.com/privacy and https://policies.google.com/technologies/ads).',
+    ],
+  },
+  {
+    heading: '8. Children’s Privacy',
+    paragraphs: [
+      'MAZE MASTER is not directed to children under 13 (or the applicable age of digital consent in your jurisdiction) for personalized advertising. If you believe a child has provided personal information through feedback email, please contact us to request deletion.',
+    ],
+  },
+  {
+    heading: '9. Changes & Contact',
+    paragraphs: [
+      `This policy may be updated when app features or SDKs change. The latest update date is ${LEGAL_LAST_UPDATED}.`,
+      `For privacy questions or requests, contact: ${LEGAL_CONTACT_EMAIL}.`,
+    ],
+  },
+];
+
+export const TERMS_OF_SERVICE_SECTIONS: LegalSection[] = [
+  {
+    heading: '1. Acceptance of Terms',
+    paragraphs: [
+      'By downloading, installing, or playing MAZE MASTER ("the Game"), you agree to these Terms of Service. If you do not agree, do not install or use the Game.',
+    ],
+  },
+  {
+    heading: '2. License & Intellectual Property',
+    paragraphs: [
+      'You are granted a limited, non-exclusive, non-transferable, revocable license to play MAZE MASTER for personal, non-commercial entertainment on compatible devices.',
+      'The MAZE MASTER name, logo, source code, procedural visuals, procedural audio, and interface design remain the property of the developer, except for third-party open-source libraries, icons, and SDKs which remain the property of their respective owners under their applicable licenses.',
+    ],
+  },
+  {
+    heading: '3. Acceptable Use',
+    paragraphs: ['When using MAZE MASTER, you agree not to:'],
+    bullets: [
+      'Modify, tamper with, or bypass game integrity or rewarded-ad verification mechanisms.',
+      'Attempt to interfere with advertisement delivery or generate invalid ad impressions or clicks.',
+      'Use the Game for any unlawful purpose or redistribute modified copies without permission.',
+      'Send unlawful, abusive, or malicious content through the feedback contact address.',
+    ],
+  },
+  {
+    heading: '4. Virtual Items, Progress & Advertisements',
+    paragraphs: [
+      'XP, levels, coins, streaks, and achievements earned inside MAZE MASTER are local, non-monetary game progression values. They have no real-world cash value, cannot be sold or exchanged, and cannot be transferred between devices.',
+      'The Android version may display voluntary rewarded video ads (to unlock a single Smart Hint) and occasional post-match interstitial ads when enabled and available. Ad availability depends on network conditions, consent status, and third-party ad providers.',
+    ],
+  },
+  {
+    heading: '5. Local Data & Device Storage',
+    paragraphs: [
+      'MAZE MASTER stores your profile, settings, replays, and active tournament locally on your device without developer-managed cloud accounts. Clearing app storage, resetting your browser/device, or uninstalling the Game may permanently remove your local progress.',
+    ],
+  },
+  {
+    heading: '6. Disclaimers & Limitation of Liability',
+    paragraphs: [
+      'MAZE MASTER is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind, whether express or implied, including uninterrupted availability, error-free operation, or continuous advertisement availability.',
+      'To the maximum extent permitted by applicable law, the developer shall not be liable for indirect, incidental, special, consequential, or data-loss damages arising from use of or inability to use the Game.',
+    ],
+  },
+  {
+    heading: '7. Updates & Termination',
+    paragraphs: [
+      'The developer may update, modify, or discontinue features of the Game or update these Terms from time to time. Continued use after updates constitutes acceptance of the revised Terms.',
+    ],
+  },
+  {
+    heading: '8. Contact Information',
+    paragraphs: [
+      `Last updated: ${LEGAL_LAST_UPDATED}.`,
+      `Questions about these Terms may be sent to: ${LEGAL_CONTACT_EMAIL}.`,
+    ],
+  },
+];
