@@ -6,6 +6,7 @@ import {
   PRODUCTION_AD_UNITS,
   TEST_AD_UNITS,
   createInitialInterstitialState,
+  evaluateAdRequestPermission,
   evaluateInterstitialEligibility,
   recordInterstitialShown,
   resolveAdMobConfig,
@@ -72,3 +73,39 @@ test('interstitial frequency policy enforces match interval and cooldown window'
   );
   assert.equal(m5.eligible, true);
 });
+
+test('evaluateAdRequestPermission gates production strictly and allows test-mode fallback when UMP form is absent or errors', () => {
+  // Production: strictly blocked unless canRequestAds === true
+  assert.deepEqual(
+    evaluateAdRequestPermission({ isTesting: false, canRequestAds: true }),
+    { allowAdRequests: true, npa: false, reason: 'consent_granted' },
+  );
+  assert.deepEqual(
+    evaluateAdRequestPermission({ isTesting: false, canRequestAds: false, consentError: true }),
+    { allowAdRequests: false, npa: true, reason: 'blocked_by_consent' },
+  );
+  assert.deepEqual(
+    evaluateAdRequestPermission({ isTesting: false, canRequestAds: false, isConsentFormAvailable: false }),
+    { allowAdRequests: false, npa: true, reason: 'blocked_by_consent' },
+  );
+
+  // Test mode: allows Google test ads with npa=true when UMP errors or no GDPR form exists
+  assert.deepEqual(
+    evaluateAdRequestPermission({ isTesting: true, canRequestAds: true }),
+    { allowAdRequests: true, npa: false, reason: 'consent_granted' },
+  );
+  assert.deepEqual(
+    evaluateAdRequestPermission({ isTesting: true, canRequestAds: false, consentError: true }),
+    { allowAdRequests: true, npa: true, reason: 'test_fallback_ump_error' },
+  );
+  assert.deepEqual(
+    evaluateAdRequestPermission({ isTesting: true, canRequestAds: false, isConsentFormAvailable: false }),
+    { allowAdRequests: true, npa: true, reason: 'test_fallback_no_form' },
+  );
+  // Test mode: respects explicit denial when a consent form IS available
+  assert.deepEqual(
+    evaluateAdRequestPermission({ isTesting: true, canRequestAds: false, isConsentFormAvailable: true }),
+    { allowAdRequests: false, npa: true, reason: 'blocked_by_consent' },
+  );
+});
+
