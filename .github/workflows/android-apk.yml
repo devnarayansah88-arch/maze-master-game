@@ -51,6 +51,9 @@ jobs:
         run: npx --no-install tsc --noEmit
 
       - name: Build production web assets
+        env:
+          VITE_ADMOB_USE_PROD_ADS: "false"
+          VITE_ADMOB_APP_APPROVED: "false"
         run: npm run build
 
       - name: Sync Capacitor Android project

@@ -12,6 +12,9 @@ import {
   evaluateInterstitialEligibility,
   recordInterstitialShown,
   resolveAdMobConfig,
+  validateAdMobConfig,
+  type AdMobAppReadiness,
+  type AdMobConfigValidationResult,
   type InterstitialFrequencyState,
   type ResolvedAdMobConfig,
 } from './admobConfig';
@@ -28,13 +31,20 @@ export interface RewardedHintResult {
 export interface AdMobErrorDetail {
   code: string;
   message: string;
-  stage: 'consent' | 'init' | 'rewarded_load' | 'rewarded_show' | 'interstitial_load' | 'interstitial_show';
+  stage: 'config' | 'consent' | 'init' | 'rewarded_load' | 'rewarded_show' | 'interstitial_load' | 'interstitial_show';
   atMs: number;
 }
 
 export interface AdMobDiagnosticsSnapshot {
   platform: string;
   isNativeAndroid: boolean;
+  mode: 'TEST' | 'PRODUCTION';
+  appReadiness: AdMobAppReadiness;
+  useProdFlagRequested: boolean;
+  appApproved: boolean;
+  configValid: boolean;
+  configErrors: string[];
+  configWarnings: string[];
   isTesting: boolean;
   rewardedAdId: string;
   interstitialAdId: string;
@@ -44,18 +54,20 @@ export interface AdMobDiagnosticsSnapshot {
   isConsentFormAvailable: boolean | null;
   canRequestAds: boolean;
   consentReason: string | null;
-  requestNpa: boolean;
+  requestNpa: boolean | undefined;
   rewardedLoaded: boolean;
   interstitialLoaded: boolean;
   lastError: AdMobErrorDetail | null;
 }
 
 function getBuildAdMobConfig(): ResolvedAdMobConfig {
-  const flag =
+  const env =
     typeof import.meta !== 'undefined' && import.meta.env
-      ? (import.meta.env.VITE_ADMOB_USE_PROD_ADS as string | undefined)
+      ? import.meta.env
       : undefined;
-  return resolveAdMobConfig(flag);
+  const useProdFlag = env ? (env.VITE_ADMOB_USE_PROD_ADS as string | undefined) : undefined;
+  const appApprovedFlag = env ? (env.VITE_ADMOB_APP_APPROVED as string | undefined) : undefined;
+  return resolveAdMobConfig(useProdFlag, appApprovedFlag);
 }
 
 function extractErrorDetail(err: unknown): { code: string; message: string } {
@@ -84,6 +96,9 @@ export function isAndroidNative(): boolean {
 
 class MazeMasterAdMobService {
   private readonly config: ResolvedAdMobConfig = getBuildAdMobConfig();
+  private readonly validation: AdMobConfigValidationResult = validateAdMobConfig(this.config);
+  private readonly modeLabel: 'TEST' | 'PRODUCTION' =
+    this.config.mode === 'production' ? 'PRODUCTION' : 'TEST';
   private initPromise: Promise<boolean> | null = null;
   private initialized = false;
   private consentChecked = false;
@@ -91,7 +106,7 @@ class MazeMasterAdMobService {
   private isConsentFormAvailable: boolean | null = null;
   private canRequestAds = false;
   private consentReason: string | null = null;
-  private requestNpa = true;
+  private requestNpa: boolean | undefined = undefined;
   private rewardedLoaded = false;
   private rewardedLoadingPromise: Promise<boolean> | null = null;
   private interstitialLoaded = false;
@@ -142,6 +157,13 @@ class MazeMasterAdMobService {
     return {
       platform,
       isNativeAndroid: isAndroidNative(),
+      mode: this.modeLabel,
+      appReadiness: this.config.appReadiness,
+      useProdFlagRequested: this.config.useProdFlagRequested,
+      appApproved: this.config.appApproved,
+      configValid: this.validation.valid,
+      configErrors: [...this.validation.errors],
+      configWarnings: [...this.validation.warnings],
       isTesting: this.config.isTesting,
       rewardedAdId: this.config.rewardedAdId,
       interstitialAdId: this.config.interstitialAdId,
@@ -204,11 +226,28 @@ class MazeMasterAdMobService {
 
     const attempt = (async (): Promise<boolean> => {
       try {
-        this.logInfo('Initializing AdMob', {
+        this.logInfo(`Initializing AdMob [${this.modeLabel} MODE]`, {
+          mode: this.modeLabel,
+          appReadiness: this.config.appReadiness,
+          useProdFlagRequested: this.config.useProdFlagRequested,
+          appApproved: this.config.appApproved,
           isTesting: this.config.isTesting,
           rewardedAdId: this.config.rewardedAdId,
           interstitialAdId: this.config.interstitialAdId,
+          configValid: this.validation.valid,
         });
+
+        for (const warning of this.validation.warnings) {
+          this.logWarn(warning);
+        }
+
+        if (!this.validation.valid) {
+          this.recordError('config', {
+            code: 'INVALID_CONFIG',
+            message: this.validation.errors.join('; '),
+          });
+          return false;
+        }
 
         await this.registerDiagnosticListeners();
 
@@ -263,8 +302,9 @@ class MazeMasterAdMobService {
           this.recordError('consent', err);
         }
 
-        // 3. Decide whether ad requests may proceed (production stays strictly consent-gated;
-        //    test builds fall back to Google test ads with npa=true when UMP errors or has no form)
+        // 3. Decide whether ad requests may proceed (production stays strictly consent-gated
+        //    and never forces npa; test builds fall back to Google test ads with npa=true
+        //    only when UMP errors or has no form configured)
         const gate = evaluateAdRequestPermission({
           isTesting: this.config.isTesting,
           canRequestAds: umpCanRequest,
@@ -272,12 +312,14 @@ class MazeMasterAdMobService {
           consentError,
         });
         this.canRequestAds = gate.allowAdRequests;
-        this.requestNpa = gate.npa;
+        this.requestNpa = this.config.isTesting ? gate.npa : undefined;
         this.consentReason = gate.reason;
 
-        this.logInfo('Ad request permission evaluated', {
+        this.logInfo(`Ad request permission evaluated [${this.modeLabel} MODE]`, {
+          mode: this.modeLabel,
+          appReadiness: this.config.appReadiness,
           allowAdRequests: gate.allowAdRequests,
-          npa: gate.npa,
+          npa: this.requestNpa,
           reason: gate.reason,
         });
 
@@ -314,16 +356,19 @@ class MazeMasterAdMobService {
     }
 
     const loadTask = (async (): Promise<boolean> => {
-      this.logInfo('Loading Rewarded Ad', {
+      const shouldForceNpa = this.config.isTesting && this.requestNpa === true;
+      this.logInfo(`Loading Rewarded Ad [${this.modeLabel} MODE]`, {
+        mode: this.modeLabel,
+        appReadiness: this.config.appReadiness,
         adId: this.config.rewardedAdId,
         isTesting: this.config.isTesting,
-        npa: this.requestNpa,
+        ...(shouldForceNpa ? { npa: true } : {}),
       });
       try {
         const info = await AdMob.prepareRewardVideoAd({
           adId: this.config.rewardedAdId,
           isTesting: this.config.isTesting,
-          npa: this.requestNpa,
+          ...(shouldForceNpa ? { npa: true } : {}),
           immersiveMode: true,
         });
         this.rewardedLoaded = true;
@@ -354,16 +399,19 @@ class MazeMasterAdMobService {
     }
 
     const loadTask = (async (): Promise<boolean> => {
-      this.logInfo('Loading Interstitial Ad', {
+      const shouldForceNpa = this.config.isTesting && this.requestNpa === true;
+      this.logInfo(`Loading Interstitial Ad [${this.modeLabel} MODE]`, {
+        mode: this.modeLabel,
+        appReadiness: this.config.appReadiness,
         adId: this.config.interstitialAdId,
         isTesting: this.config.isTesting,
-        npa: this.requestNpa,
+        ...(shouldForceNpa ? { npa: true } : {}),
       });
       try {
         const info = await AdMob.prepareInterstitial({
           adId: this.config.interstitialAdId,
           isTesting: this.config.isTesting,
-          npa: this.requestNpa,
+          ...(shouldForceNpa ? { npa: true } : {}),
           immersiveMode: true,
         });
         this.interstitialLoaded = true;
@@ -478,7 +526,10 @@ class MazeMasterAdMobService {
               }),
             );
 
-            this.logInfo('Calling AdMob.showRewardVideoAd()');
+            this.logInfo(`Calling AdMob.showRewardVideoAd() [${this.modeLabel} MODE]`, {
+              mode: this.modeLabel,
+              adId: this.config.rewardedAdId,
+            });
             const rewardItem = await AdMob.showRewardVideoAd();
             if (rewardItem) {
               rewardEarned = true;
@@ -590,7 +641,10 @@ class MazeMasterAdMobService {
                 finish();
               }),
             );
-            this.logInfo('Calling AdMob.showInterstitial()');
+            this.logInfo(`Calling AdMob.showInterstitial() [${this.modeLabel} MODE]`, {
+              mode: this.modeLabel,
+              adId: this.config.interstitialAdId,
+            });
             await AdMob.showInterstitial();
             this.interstitialState = recordInterstitialShown(Date.now());
           } catch (err) {
