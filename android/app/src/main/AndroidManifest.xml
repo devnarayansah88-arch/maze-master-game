@@ -25,6 +25,10 @@
 
         </activity>
 
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="@string/admob_app_id" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -36,5 +40,5 @@
         </provider>
     </application>
 
-    <!-- Offline-only game: no network or device permissions required -->
+    <!-- Core gameplay works offline; INTERNET and ACCESS_NETWORK_STATE are merged by @capacitor-community/admob -->
 </manifest>

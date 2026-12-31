@@ -4,4 +4,5 @@
     <string name="title_activity_main">MAZE MASTER</string>
     <string name="package_name">com.mazemaster.game</string>
     <string name="custom_url_scheme">com.mazemaster.game</string>
+    <string name="admob_app_id">ca-app-pub-5664833590189065~1961000530</string>
 </resources>

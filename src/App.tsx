@@ -78,6 +78,7 @@ import {
   TournamentSetupScreen,
 } from './components/V2Screens';
 import { soundEngine } from './audio/soundEngine';
+import { adMobService, isAndroidNative } from './ads/admobService';
 
 const SETTINGS_STORAGE_KEY = 'maze-master-settings-v1';
 
@@ -175,6 +176,7 @@ export default function App() {
   tournamentRef.current = tournament;
   const cameraLockedRef = useRef(cameraLocked);
   cameraLockedRef.current = cameraLocked;
+  const hintAdPendingRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -229,6 +231,11 @@ export default function App() {
     const unlock = () => soundEngine.unlock();
     window.addEventListener('pointerdown', unlock, { once: true });
     return () => window.removeEventListener('pointerdown', unlock);
+  }, []);
+
+  // Safely initialize AdMob (UMP consent + preload) on native Android only
+  useEffect(() => {
+    void adMobService.initialize();
   }, []);
 
   useEffect(() => {
@@ -326,6 +333,8 @@ export default function App() {
       if (winnerTimerRef.current !== null) window.clearTimeout(winnerTimerRef.current);
       winnerTimerRef.current = window.setTimeout(() => {
         setScreen(targetScreen);
+        // Natural post-match break: never interrupts active maze gameplay
+        void adMobService.maybeShowInterstitialOnMatchEnd();
       }, 650);
     },
     [],
@@ -751,12 +760,45 @@ export default function App() {
         setSmartHint(null);
         return;
       }
-      const computed = computeSmartHint(current);
-      if (computed) {
-        setSmartHint(computed);
-      } else {
-        showToast('No hint available for this position.');
+
+      if (!isAndroidNative()) {
+        const computed = computeSmartHint(current);
+        if (computed) {
+          setSmartHint(computed);
+        } else {
+          showToast('No hint available for this position.');
+        }
+        return;
       }
+
+      if (hintAdPendingRef.current) return;
+      hintAdPendingRef.current = true;
+      const requestedTurnCount = current.turnCount;
+
+      void adMobService
+        .showRewardedAdForHint()
+        .then((result) => {
+          if (!result.granted) {
+            if (result.reason === 'dismissed') {
+              showToast('Watch the full ad to unlock a hint.');
+            } else if (result.reason === 'unavailable') {
+              showToast('Ad unavailable right now. Keep playing!');
+            }
+            return;
+          }
+          // Re-check match state after ad completes so reward applies only to this turn
+          const latest = gameStateRef.current;
+          if (latest.winner !== null || latest.turnCount !== requestedTurnCount) return;
+          const computed = computeSmartHint(latest);
+          if (computed) {
+            setSmartHint(computed);
+          } else {
+            showToast('No hint available for this position.');
+          }
+        })
+        .finally(() => {
+          hintAdPendingRef.current = false;
+        });
     },
     [screen, aiThinking, gameMode, smartHint, showToast],
   );
