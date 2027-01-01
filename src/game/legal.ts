@@ -27,7 +27,7 @@ export const PRIVACY_POLICY_SECTIONS: LegalSection[] = [
     ],
     bullets: [
       'Settings (maze-master-settings-v1): board theme, camera view preset, sound effects, background music, legal move highlight, and shortest path guide toggles.',
-      'Player Profile & Progression (maze-master-profile-v2): optional player display name (up to 18 characters), chosen avatar, XP, level, coins, match win/loss statistics, win streaks, walls placed count, achievements, daily challenge completions, and rewarded match IDs.',
+      'Player Profile & Progression (maze-master-profile-v2): optional player display name (up to 18 characters), chosen avatar, XP, level, coins, total matches (totalMatches), match win/loss statistics, tournament wins (tournamentWins), win streaks, walls placed count, achievements, daily challenge completions, and rewarded match IDs.',
       'Match Replays (maze-master-replays-v2): saved local match move histories for replay playback.',
       'Tournament State (maze-master-tournament-v2): active local or AI tournament progress and round results.',
     ],
@@ -48,7 +48,7 @@ export const PRIVACY_POLICY_SECTIONS: LegalSection[] = [
   {
     heading: '4. Network Permissions & Offline Play',
     paragraphs: [
-      'The Android app includes the INTERNET and ACCESS_NETWORK_STATE permissions merged by the AdMob plugin solely for consent checks and loading advertisements. Core maze gameplay, local multiplayer, AI matches, daily challenges, tournaments, replays, and settings work offline without requiring an internet connection.',
+      'The Android app includes the INTERNET and ACCESS_NETWORK_STATE permissions merged by the AdMob plugin solely for consent checks and loading advertisements. The Google Mobile Ads SDK also merges the com.google.android.gms.permission.AD_ID permission, which may allow Google Mobile Ads SDK to access the Android Advertising ID for advertising-related purposes, subject to applicable consent and SDK configuration. Core maze gameplay, local multiplayer, AI matches, daily challenges, tournaments, replays, and settings work offline without requiring an internet connection.',
     ],
   },
   {

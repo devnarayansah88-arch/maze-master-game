@@ -331,7 +331,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between">
       {/* Top Perimeter Strip: Player Counters + Inline Red Control Panel (in landscape) + Utility Buttons */}
-      <div className="w-full px-2 pt-2 sm:px-4 sm:pt-3 [@media(max-height:500px)]:pt-1.5 flex flex-col gap-1">
+      <div className="safe-hud-top w-full flex flex-col gap-1">
         <div className="w-full flex items-center justify-between gap-2">
           {/* Dual Player Readout Panel */}
           <div
@@ -487,7 +487,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {/* Desktop & Landscape Right-Edge Camera Controls Rail (always visible regardless of turn) */}
-      <div className="hidden md:flex [@media(max-height:500px)]:flex fixed right-2 sm:right-3.5 top-1/2 -translate-y-1/2 z-20 pointer-events-none">
+      <div className="hidden md:flex [@media(max-height:500px)]:flex fixed safe-edge-right top-1/2 -translate-y-1/2 z-20 pointer-events-none">
         <CameraControls
           orientation="vertical"
           cameraLocked={cameraLocked}
@@ -499,7 +499,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {/* Bottom Perimeter Area: Validation Notice / Smart Hint / AI Thinking / Turn Label + Blue Control Panel */}
-      <div className="w-full px-2 pb-2 sm:px-4 sm:pb-4 [@media(max-height:500px)]:pb-1.5 flex flex-col items-center gap-1.5 [@media(max-height:500px)]:gap-1">
+      <div className="safe-hud-bottom w-full flex flex-col items-center gap-1.5 [@media(max-height:500px)]:gap-1">
         {statusNotice && (() => {
           const isCameraNotice = statusNotice.startsWith('Camera ');
           return (

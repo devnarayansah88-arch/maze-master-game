@@ -94,7 +94,7 @@ export const MainMenu: React.FC<{
   const levelInfo = profile ? getLevelInfo(profile.xp) : null;
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col items-center justify-between px-4 py-4 sm:px-6 sm:py-6 [@media(max-height:500px)]:py-2 [@media(max-height:500px)]:px-4 overflow-y-auto panel-scroll pointer-events-none">
+    <div className="fixed inset-0 z-30 flex flex-col items-center justify-between safe-main-menu overflow-y-auto panel-scroll pointer-events-none">
       {/* Subtle vertical vignette scrim so logo & buttons stay crisp without obscuring the center board */}
       <div
         className="fixed inset-0 -z-10 pointer-events-none"
@@ -240,9 +240,9 @@ export const ModeSelectionScreen: React.FC<{
   onBack: () => void;
 }> = ({ onSelectLocal, onSelectAI, onBack }) => {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/55">
+    <div className="fixed inset-0 z-30 flex items-center justify-center safe-overlay bg-black/55">
       <div
-        className="animate-modal-in w-full max-w-md rounded-2xl border border-[#d4a652]/30 p-6 shadow-2xl"
+        className="animate-modal-in w-full max-w-md max-h-full overflow-y-auto panel-scroll rounded-2xl border border-[#d4a652]/30 p-6 shadow-2xl"
         style={SURFACE_STYLE}
       >
         <div className="flex items-center justify-between mb-5">
@@ -302,9 +302,9 @@ export const AIDifficultyScreen: React.FC<{
   onBack: () => void;
 }> = ({ selected, onSelect, onStart, onBack }) => {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/55">
+    <div className="fixed inset-0 z-30 flex items-center justify-center safe-overlay bg-black/55">
       <div
-        className="animate-modal-in w-full max-w-md rounded-2xl border border-[#d4a652]/30 p-6 shadow-2xl"
+        className="animate-modal-in w-full max-w-md max-h-full overflow-y-auto panel-scroll rounded-2xl border border-[#d4a652]/30 p-6 shadow-2xl"
         style={SURFACE_STYLE}
       >
         <div className="flex items-center justify-between mb-4">
@@ -368,9 +368,9 @@ export const AIDifficultyScreen: React.FC<{
 
 export const HowToPlayScreen: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/60">
+    <div className="fixed inset-0 z-30 flex items-center justify-center safe-overlay bg-black/60">
       <div
-        className="animate-modal-in w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl border border-[#d4a652]/30 p-6 shadow-2xl"
+        className="animate-modal-in w-full max-w-lg max-h-[min(88vh,100%)] flex flex-col rounded-2xl border border-[#d4a652]/30 p-6 shadow-2xl"
         style={SURFACE_STYLE}
       >
         <div className="flex items-center justify-between mb-4 shrink-0">
@@ -492,9 +492,23 @@ export const SettingsScreen: React.FC<{
   onChange: (next: GameSettings) => void;
   onClose: () => void;
   playerName?: string;
-}> = ({ settings, onChange, onClose, playerName }) => {
+  activeLegalDoc?: 'privacy' | 'terms' | null;
+  onChangeLegalDoc?: (doc: 'privacy' | 'terms' | null) => void;
+}> = ({ settings, onChange, onClose, playerName, activeLegalDoc: controlledLegalDoc, onChangeLegalDoc }) => {
   const [copiedEmail, setCopiedEmail] = React.useState(false);
-  const [activeLegalDoc, setActiveLegalDoc] = React.useState<'privacy' | 'terms' | null>(null);
+  const [internalLegalDoc, setInternalLegalDoc] = React.useState<'privacy' | 'terms' | null>(null);
+  const activeLegalDoc =
+    controlledLegalDoc !== undefined ? controlledLegalDoc : internalLegalDoc;
+  const setActiveLegalDoc = React.useCallback(
+    (doc: 'privacy' | 'terms' | null) => {
+      if (onChangeLegalDoc) {
+        onChangeLegalDoc(doc);
+      } else {
+        setInternalLegalDoc(doc);
+      }
+    },
+    [onChangeLegalDoc],
+  );
   const [privacyOptionsRequired, setPrivacyOptionsRequired] = React.useState<boolean>(() =>
     adMobService.isPrivacyOptionsRequired(),
   );
@@ -585,9 +599,9 @@ export const SettingsScreen: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-4 bg-black/60">
+    <div className="fixed inset-0 z-30 flex items-center justify-center safe-overlay-sm bg-black/60">
       <div
-        className="animate-modal-in w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl border border-[#d4a652]/30 p-5 sm:p-6 shadow-2xl"
+        className="animate-modal-in w-full max-w-md max-h-[min(90vh,100%)] flex flex-col rounded-2xl border border-[#d4a652]/30 p-5 sm:p-6 shadow-2xl"
         style={SURFACE_STYLE}
       >
         <div className="flex items-center justify-between mb-4 shrink-0">
@@ -819,13 +833,13 @@ const LegalDocumentModal: React.FC<{
 }> = ({ title, sections, onClose }) => {
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 bg-black/75"
+      className="fixed inset-0 z-40 flex items-center justify-center safe-overlay-sm bg-black/75"
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
       <div
-        className="animate-modal-in w-full max-w-md max-h-[88vh] flex flex-col rounded-2xl border border-[#d4a652]/35 p-5 sm:p-6 shadow-2xl"
+        className="animate-modal-in w-full max-w-md max-h-[min(88vh,100%)] flex flex-col rounded-2xl border border-[#d4a652]/35 p-5 sm:p-6 shadow-2xl"
         style={SURFACE_STYLE}
       >
         <div className="flex items-center justify-between mb-1 shrink-0">
@@ -883,9 +897,9 @@ export const PauseMenu: React.FC<{
   onMainMenu: () => void;
 }> = ({ onResume, onRestart, onHowToPlay, onSettings, onMainMenu }) => {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 [@media(max-height:500px)]:p-2 bg-black/60">
+    <div className="fixed inset-0 z-30 flex items-center justify-center safe-overlay-compact bg-black/60">
       <div
-        className="animate-modal-in w-full max-w-xs max-h-[92vh] overflow-y-auto panel-scroll rounded-2xl border border-[#d4a652]/30 p-6 [@media(max-height:500px)]:p-4 shadow-2xl"
+        className="animate-modal-in w-full max-w-xs max-h-[min(92vh,100%)] overflow-y-auto panel-scroll rounded-2xl border border-[#d4a652]/30 p-6 [@media(max-height:500px)]:p-4 shadow-2xl"
         style={SURFACE_STYLE}
       >
         <h2 className="font-display text-2xl [@media(max-height:500px)]:text-lg font-bold text-[#f8f1e5] text-center mb-5 [@media(max-height:500px)]:mb-3">
@@ -1001,9 +1015,9 @@ export const WinnerScreen: React.FC<{
         : 'First pawn to cross the maze claims the crown.';
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/55">
+    <div className="fixed inset-0 z-30 flex items-center justify-center safe-overlay bg-black/55">
       <div
-        className="animate-modal-in w-full max-w-sm max-h-[92vh] overflow-y-auto panel-scroll rounded-2xl border border-[#d4a652]/45 p-6 shadow-2xl text-center"
+        className="animate-modal-in w-full max-w-sm max-h-[min(92vh,100%)] overflow-y-auto panel-scroll rounded-2xl border border-[#d4a652]/45 p-6 shadow-2xl text-center"
         style={SURFACE_STYLE}
       >
         <div

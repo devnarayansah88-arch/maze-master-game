@@ -166,9 +166,9 @@ export const ProfileScreen: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-4 bg-black/65">
+    <div className="fixed inset-0 z-30 flex items-center justify-center safe-overlay-sm bg-black/65">
       <div
-        className="animate-modal-in w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl border border-[#d4a652]/30 p-5 sm:p-6 shadow-2xl"
+        className="animate-modal-in w-full max-w-lg max-h-[min(90vh,100%)] flex flex-col rounded-2xl border border-[#d4a652]/30 p-5 sm:p-6 shadow-2xl"
         style={SURFACE_STYLE}
       >
         {/* Header */}
@@ -392,9 +392,9 @@ export const DailyChallengesScreen: React.FC<{
 }> = ({ challenges, completedIds, onStartChallenge, onBack }) => {
   const dateKey = challenges[0]?.dateKey ?? '';
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-4 bg-black/65">
+    <div className="fixed inset-0 z-30 flex items-center justify-center safe-overlay-sm bg-black/65">
       <div
-        className="animate-modal-in w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl border border-[#d4a652]/30 p-5 sm:p-6 shadow-2xl"
+        className="animate-modal-in w-full max-w-lg max-h-[min(90vh,100%)] flex flex-col rounded-2xl border border-[#d4a652]/30 p-5 sm:p-6 shadow-2xl"
         style={SURFACE_STYLE}
       >
         <div className="flex items-center justify-between mb-1 shrink-0">
@@ -500,9 +500,9 @@ export const TournamentSetupScreen: React.FC<{
   onBack,
 }) => {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/65">
+    <div className="fixed inset-0 z-30 flex items-center justify-center safe-overlay bg-black/65">
       <div
-        className="animate-modal-in w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl border border-[#d4a652]/30 p-5 sm:p-6 shadow-2xl"
+        className="animate-modal-in w-full max-w-md max-h-[min(90vh,100%)] flex flex-col rounded-2xl border border-[#d4a652]/30 p-5 sm:p-6 shadow-2xl"
         style={SURFACE_STYLE}
       >
         <div className="flex items-center justify-between mb-4 shrink-0">
@@ -637,9 +637,9 @@ export const TournamentResultScreen: React.FC<{
   const nextDiff = !isFinished ? getTournamentRoundDifficulty(tournament) : undefined;
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-black/65">
+    <div className="fixed inset-0 z-30 flex items-center justify-center safe-overlay bg-black/65">
       <div
-        className="animate-modal-in w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl border border-[#d4a652]/45 p-6 shadow-2xl text-center"
+        className="animate-modal-in w-full max-w-md max-h-[min(90vh,100%)] flex flex-col rounded-2xl border border-[#d4a652]/45 p-6 shadow-2xl text-center"
         style={SURFACE_STYLE}
       >
         <div
@@ -766,9 +766,9 @@ export const ReplaysScreen: React.FC<{
   onBack: () => void;
 }> = ({ replays, onPlayReplay, onDeleteReplay, onBack }) => {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-3 sm:p-4 bg-black/65">
+    <div className="fixed inset-0 z-30 flex items-center justify-center safe-overlay-sm bg-black/65">
       <div
-        className="animate-modal-in w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl border border-[#d4a652]/30 p-5 sm:p-6 shadow-2xl"
+        className="animate-modal-in w-full max-w-lg max-h-[min(88vh,100%)] flex flex-col rounded-2xl border border-[#d4a652]/30 p-5 sm:p-6 shadow-2xl"
         style={SURFACE_STYLE}
       >
         <div className="flex items-center justify-between mb-4 shrink-0">
@@ -897,7 +897,7 @@ export const ReplayHud: React.FC<{
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between">
       {/* Top Bar */}
-      <div className="w-full px-3 pt-3 sm:px-5 sm:pt-4 flex flex-col gap-2">
+      <div className="safe-replay-top w-full flex flex-col gap-2">
         <div className="w-full flex items-start justify-between gap-2">
           <div
             className="pointer-events-auto rounded-xl border border-[#d4a652]/30 px-3.5 py-2 shadow-lg"
@@ -953,7 +953,7 @@ export const ReplayHud: React.FC<{
 
       {/* Desktop & Landscape Camera Controls Rail */}
       {showCameraControls && (
-        <div className="hidden md:flex [@media(max-height:500px)]:flex fixed right-2 sm:right-3.5 top-1/2 -translate-y-1/2 z-20 pointer-events-none">
+        <div className="hidden md:flex [@media(max-height:500px)]:flex fixed safe-edge-right top-1/2 -translate-y-1/2 z-20 pointer-events-none">
           <CameraControls
             orientation="vertical"
             cameraLocked={cameraLocked}
@@ -966,7 +966,7 @@ export const ReplayHud: React.FC<{
       )}
 
       {/* Bottom Playback Controls */}
-      <div className="w-full px-3 pb-4 sm:pb-6 flex flex-col items-center gap-2">
+      <div className="safe-replay-bottom w-full flex flex-col items-center gap-2">
         <div
           className="pointer-events-auto w-full max-w-sm rounded-2xl border border-[#d4a652]/30 p-3 shadow-2xl"
           style={SURFACE_STYLE}

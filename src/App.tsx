@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
+import type { PluginListenerHandle } from '@capacitor/core';
 import {
   DEFAULT_SETTINGS,
   type AIDifficulty,
@@ -79,6 +81,7 @@ import {
 } from './components/V2Screens';
 import { soundEngine } from './audio/soundEngine';
 import { adMobService, isAndroidNative } from './ads/admobService';
+import { resolveBackNavigation } from './game/backNavigation';
 
 const SETTINGS_STORAGE_KEY = 'maze-master-settings-v1';
 
@@ -123,6 +126,7 @@ export default function App() {
     return 'menu';
   });
   const [returnScreen, setReturnScreen] = useState<Screen>('menu');
+  const [activeLegalDoc, setActiveLegalDoc] = useState<'privacy' | 'terms' | null>(null);
   const [gameMode, setGameMode] = useState<GameMode>('local');
   const [aiDifficulty, setAiDifficulty] = useState<AIDifficulty>('medium');
   const [gameState, setGameState] = useState<GameState>(() => createInitialGameState());
@@ -176,6 +180,12 @@ export default function App() {
   tournamentRef.current = tournament;
   const cameraLockedRef = useRef(cameraLocked);
   cameraLockedRef.current = cameraLocked;
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+  const returnScreenRef = useRef(returnScreen);
+  returnScreenRef.current = returnScreen;
+  const activeLegalDocRef = useRef(activeLegalDoc);
+  activeLegalDocRef.current = activeLegalDoc;
   const hintAdPendingRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
@@ -257,6 +267,100 @@ export default function App() {
     }
     setAiThinking(false);
   }, []);
+
+  // Ensure stale Legal modal state clears whenever leaving Settings
+  useEffect(() => {
+    if (screen !== 'settings' && activeLegalDoc !== null) {
+      setActiveLegalDoc(null);
+    }
+  }, [screen, activeLegalDoc]);
+
+  // Single central Android hardware Back Button / gesture navigation handler
+  useEffect(() => {
+    if (!isAndroidNative()) {
+      return;
+    }
+
+    let disposed = false;
+    let listenerHandle: PluginListenerHandle | null = null;
+
+    const handleBackButton = () => {
+      const currentScreen = screenRef.current;
+      const action = resolveBackNavigation({
+        screen: currentScreen,
+        returnScreen: returnScreenRef.current,
+        hasLegalModalOpen: currentScreen === 'settings' && activeLegalDocRef.current !== null,
+      });
+
+      switch (action.type) {
+        case 'close_legal_modal':
+          soundEngine.playUiClick();
+          setActiveLegalDoc(null);
+          return;
+
+        case 'dismiss_confirmation':
+          soundEngine.playUiClick();
+          return;
+
+        case 'resume_game':
+          soundEngine.playUiClick();
+          setScreen('playing');
+          return;
+
+        case 'pause_game':
+          soundEngine.playUiClick();
+          setScreen('paused');
+          return;
+
+        case 'exit_replay':
+          soundEngine.playUiClick();
+          setReplayPlaying(false);
+          setScreen(action.target);
+          return;
+
+        case 'navigate': {
+          soundEngine.playUiClick();
+          if (currentScreen === 'winner') {
+            clearTimers();
+          } else if (currentScreen === 'tournament_result') {
+            clearTimers();
+            const currentTournament = tournamentRef.current;
+            if (currentTournament && currentTournament.champion !== null) {
+              clearSavedTournament();
+              tournamentRef.current = null;
+              setTournament(null);
+            }
+          }
+          setScreen(action.target);
+          return;
+        }
+
+        case 'exit_app':
+          void CapacitorApp.exitApp();
+          return;
+      }
+    };
+
+    void CapacitorApp.addListener('backButton', handleBackButton)
+      .then((handle) => {
+        if (disposed) {
+          void handle.remove();
+          return;
+        }
+        listenerHandle = handle;
+      })
+      .catch((err) => {
+        console.warn('[MAZE_MASTER][Nav] Failed to register backButton listener', err);
+      });
+
+    return () => {
+      disposed = true;
+      if (listenerHandle) {
+        void listenerHandle.remove();
+        listenerHandle = null;
+      }
+    };
+  }, [clearTimers]);
 
   const finalizeCompletedMatch = useCallback(
     (
@@ -1253,8 +1357,11 @@ export default function App() {
           settings={settings}
           onChange={setSettings}
           playerName={profile.name}
+          activeLegalDoc={activeLegalDoc}
+          onChangeLegalDoc={setActiveLegalDoc}
           onClose={() => {
             soundEngine.playUiClick();
+            setActiveLegalDoc(null);
             setScreen(returnScreen);
           }}
         />

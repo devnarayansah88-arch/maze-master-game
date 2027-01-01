@@ -24,6 +24,122 @@
   }
 }
 
+:root {
+  --mm-safe-top: env(safe-area-inset-top, 0px);
+  --mm-safe-right: env(safe-area-inset-right, 0px);
+  --mm-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --mm-safe-left: env(safe-area-inset-left, 0px);
+}
+
+@layer utilities {
+  /* Gameplay HUD */
+  .safe-hud-top {
+    padding-top: calc(var(--mm-safe-top) + 0.5rem);
+    padding-right: calc(var(--mm-safe-right) + 0.5rem);
+    padding-left: calc(var(--mm-safe-left) + 0.5rem);
+  }
+  .safe-hud-bottom {
+    padding-right: calc(var(--mm-safe-right) + 0.5rem);
+    padding-bottom: calc(var(--mm-safe-bottom) + 0.5rem);
+    padding-left: calc(var(--mm-safe-left) + 0.5rem);
+  }
+  .safe-edge-right {
+    right: calc(var(--mm-safe-right) + 0.5rem);
+  }
+
+  /* Replay HUD */
+  .safe-replay-top {
+    padding-top: calc(var(--mm-safe-top) + 0.75rem);
+    padding-right: calc(var(--mm-safe-right) + 0.75rem);
+    padding-left: calc(var(--mm-safe-left) + 0.75rem);
+  }
+  .safe-replay-bottom {
+    padding-right: calc(var(--mm-safe-right) + 0.75rem);
+    padding-bottom: calc(var(--mm-safe-bottom) + 1rem);
+    padding-left: calc(var(--mm-safe-left) + 0.75rem);
+  }
+
+  /* Main Menu & Full-Screen Modal Overlays */
+  .safe-main-menu,
+  .safe-overlay,
+  .safe-overlay-compact {
+    padding-top: calc(var(--mm-safe-top) + 1rem);
+    padding-right: calc(var(--mm-safe-right) + 1rem);
+    padding-bottom: calc(var(--mm-safe-bottom) + 1rem);
+    padding-left: calc(var(--mm-safe-left) + 1rem);
+  }
+  .safe-overlay-sm {
+    padding-top: calc(var(--mm-safe-top) + 0.75rem);
+    padding-right: calc(var(--mm-safe-right) + 0.75rem);
+    padding-bottom: calc(var(--mm-safe-bottom) + 0.75rem);
+    padding-left: calc(var(--mm-safe-left) + 0.75rem);
+  }
+  .safe-overlay-lg {
+    padding-top: calc(var(--mm-safe-top) + 1.5rem);
+    padding-right: calc(var(--mm-safe-right) + 1.5rem);
+    padding-bottom: calc(var(--mm-safe-bottom) + 1.5rem);
+    padding-left: calc(var(--mm-safe-left) + 1.5rem);
+  }
+
+  @media (min-width: 640px) {
+    .safe-hud-top {
+      padding-top: calc(var(--mm-safe-top) + 0.75rem);
+      padding-right: calc(var(--mm-safe-right) + 1rem);
+      padding-left: calc(var(--mm-safe-left) + 1rem);
+    }
+    .safe-hud-bottom {
+      padding-right: calc(var(--mm-safe-right) + 1rem);
+      padding-bottom: calc(var(--mm-safe-bottom) + 1rem);
+      padding-left: calc(var(--mm-safe-left) + 1rem);
+    }
+    .safe-edge-right {
+      right: calc(var(--mm-safe-right) + 0.875rem);
+    }
+    .safe-replay-top {
+      padding-top: calc(var(--mm-safe-top) + 1rem);
+      padding-right: calc(var(--mm-safe-right) + 1.25rem);
+      padding-left: calc(var(--mm-safe-left) + 1.25rem);
+    }
+    .safe-replay-bottom {
+      padding-bottom: calc(var(--mm-safe-bottom) + 1.5rem);
+    }
+    .safe-main-menu {
+      padding-top: calc(var(--mm-safe-top) + 1.5rem);
+      padding-right: calc(var(--mm-safe-right) + 1.5rem);
+      padding-bottom: calc(var(--mm-safe-bottom) + 1.5rem);
+      padding-left: calc(var(--mm-safe-left) + 1.5rem);
+    }
+    .safe-overlay-sm {
+      padding-top: calc(var(--mm-safe-top) + 1rem);
+      padding-right: calc(var(--mm-safe-right) + 1rem);
+      padding-bottom: calc(var(--mm-safe-bottom) + 1rem);
+      padding-left: calc(var(--mm-safe-left) + 1rem);
+    }
+  }
+
+  /* Kept after min-width: 640px so short landscape phones stay compact while preserving side safe-areas */
+  @media (max-height: 500px) {
+    .safe-hud-top {
+      padding-top: calc(var(--mm-safe-top) + 0.375rem);
+    }
+    .safe-hud-bottom {
+      padding-bottom: calc(var(--mm-safe-bottom) + 0.375rem);
+    }
+    .safe-main-menu {
+      padding-top: calc(var(--mm-safe-top) + 0.5rem);
+      padding-right: calc(var(--mm-safe-right) + 1rem);
+      padding-bottom: calc(var(--mm-safe-bottom) + 0.5rem);
+      padding-left: calc(var(--mm-safe-left) + 1rem);
+    }
+    .safe-overlay-compact {
+      padding-top: calc(var(--mm-safe-top) + 0.5rem);
+      padding-right: calc(var(--mm-safe-right) + 0.5rem);
+      padding-bottom: calc(var(--mm-safe-bottom) + 0.5rem);
+      padding-left: calc(var(--mm-safe-left) + 0.5rem);
+    }
+  }
+}
+
 .font-display {
   font-family: var(--font-display);
 }

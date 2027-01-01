@@ -78,7 +78,7 @@
       <p>To save your preferences and progress offline, MAZE MASTER stores the following data strictly in local device storage (<code>localStorage</code>):</p>
       <ul>
         <li><strong>Settings</strong> (<code>maze-master-settings-v1</code>): board theme, camera view preset, sound effects, background music, legal move highlight, and shortest path guide toggles.</li>
-        <li><strong>Player Profile &amp; Progression</strong> (<code>maze-master-profile-v2</code>): optional player display name (up to 18 characters), chosen avatar, XP, level, coins, match win/loss statistics, win streaks, walls placed count, achievements, daily challenge completions, and rewarded match IDs.</li>
+        <li><strong>Player Profile &amp; Progression</strong> (<code>maze-master-profile-v2</code>): optional player display name (up to 18 characters), chosen avatar, XP, level, coins, total matches (<code>totalMatches</code>), match win/loss statistics, tournament wins (<code>tournamentWins</code>), win streaks, walls placed count, achievements, daily challenge completions, and rewarded match IDs.</li>
         <li><strong>Match Replays</strong> (<code>maze-master-replays-v2</code>): saved local match move histories for replay playback.</li>
         <li><strong>Tournament State</strong> (<code>maze-master-tournament-v2</code>): active local or AI tournament progress and round results.</li>
       </ul>
@@ -94,7 +94,7 @@
       </ul>
 
       <h2>4. Network Permissions &amp; Offline Play</h2>
-      <p>The Android app includes the <code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code> permissions merged by the AdMob plugin solely for consent checks and loading advertisements. Core maze gameplay, local multiplayer, AI matches, daily challenges, tournaments, replays, and settings work offline without requiring an internet connection.</p>
+      <p>The Android app includes the <code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code> permissions merged by the AdMob plugin solely for consent checks and loading advertisements. The Google Mobile Ads SDK also merges the <code>com.google.android.gms.permission.AD_ID</code> permission, which may allow Google Mobile Ads SDK to access the Android Advertising ID for advertising-related purposes, subject to applicable consent and SDK configuration. Core maze gameplay, local multiplayer, AI matches, daily challenges, tournaments, replays, and settings work offline without requiring an internet connection.</p>
 
       <h2>5. Player Feedback Emails</h2>
       <p>If you tap "Send Feedback" in Settings, the app opens your own email client with an editable draft addressed to <a href="mailto:devnarayansah88@gmail.com">devnarayansah88@gmail.com</a>. It may pre-fill your optional display name and the game version. MAZE MASTER never sends feedback automatically or attaches hidden telemetry.</p>

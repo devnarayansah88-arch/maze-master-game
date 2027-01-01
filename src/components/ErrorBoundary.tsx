@@ -42,7 +42,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
         role="alert"
         className={`${
           isCanvas ? 'absolute inset-0' : 'fixed inset-0 min-h-screen'
-        } z-50 flex items-center justify-center bg-[#161210] text-[#f5efe6] p-6 text-center`}
+        } z-50 flex items-center justify-center bg-[#161210] text-[#f5efe6] safe-overlay-lg text-center`}
       >
         <div className="max-w-sm w-full rounded-2xl border border-[#d4a652]/35 bg-[#1d1713] p-6 shadow-2xl">
           <h2 className="font-display text-xl font-bold text-[#f8f1e5] mb-2">
