@@ -38,6 +38,13 @@ interface CandidateWall {
 const INF = 100000;
 
 /**
+ * Returns true only when the player has at least one whole wall available to place.
+ */
+function hasWallsAvailable(count: number): boolean {
+  return typeof count === 'number' && Number.isFinite(count) && Math.floor(count) >= 1;
+}
+
+/**
  * Returns recent positions visited by `player` (most recent first) to discourage oscillation.
  */
 function getRecentPositions(state: GameState, player: Player, limit: number = 6): Coord[] {
@@ -139,8 +146,8 @@ function generateCandidateWalls(
   allowSelfDefense: boolean,
 ): CandidateWall[] {
   const active = sim.turn;
-  // Strictly disable wall placement candidates when active player has zero walls left
-  if (sim.wallsLeft[active] <= 0 || maxCandidates <= 0) return [];
+  // Strictly disable wall placement candidates when active player has fewer than 1 wall left
+  if (!hasWallsAvailable(sim.wallsLeft[active]) || maxCandidates <= 0) return [];
 
   const opp = otherPlayer(active);
   const myBaseDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[active], GOAL_ROW[active]);
@@ -318,8 +325,9 @@ function alphabeta(
 
   const active = sim.turn;
   const moves = getOrderedMoves(sim, active);
+  const activeCanWall = hasWallsAvailable(sim.wallsLeft[active]);
   const walls =
-    sim.wallsLeft[active] > 0 && maxWallsPerNode > 0
+    activeCanWall && maxWallsPerNode > 0
       ? depth >= 2
         ? generateCandidateWalls(sim, perspective, maxWallsPerNode, false)
         : generateCandidateWalls(sim, perspective, Math.max(2, Math.floor(maxWallsPerNode / 2)), false)
@@ -344,7 +352,7 @@ function alphabeta(
       if (best > alpha) alpha = best;
       if (beta <= alpha) return best;
     }
-    if (sim.wallsLeft[active] > 0) {
+    if (activeCanWall) {
       for (let i = 0; i < walls.length; i++) {
         const w = walls[i];
         if (w.impactScore <= 0.25) continue;
@@ -375,7 +383,7 @@ function alphabeta(
       if (best < beta) beta = best;
       if (beta <= alpha) return best;
     }
-    if (sim.wallsLeft[active] > 0) {
+    if (activeCanWall) {
       for (let i = 0; i < walls.length; i++) {
         const w = walls[i];
         if (w.impactScore <= 0.25) continue;
@@ -415,7 +423,7 @@ function chooseEasyMove(state: GameState, aiPlayer: Player, rng: () => number): 
   }
 
   // 18% chance to try a simple legal wall near the opponent (only if walls remain)
-  if (sim.wallsLeft[aiPlayer] > 0 && rng() < 0.18) {
+  if (hasWallsAvailable(sim.wallsLeft[aiPlayer]) && rng() < 0.18) {
     const walls = generateCandidateWalls(sim, aiPlayer, 5, false);
     const viable = walls.filter((w) => w.impactScore > 0.5);
     if (viable.length > 0) {
@@ -459,7 +467,7 @@ function chooseMediumMove(state: GameState, aiPlayer: Player, rng: () => number)
   const oppDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[opp], GOAL_ROW[opp]);
 
   // Consider strategic blocking wall ONLY when walls remain
-  if (sim.wallsLeft[aiPlayer] > 0 && myDist !== -1 && oppDist !== -1) {
+  if (hasWallsAvailable(sim.wallsLeft[aiPlayer]) && myDist !== -1 && oppDist !== -1) {
     const walls = generateCandidateWalls(sim, aiPlayer, 10, false);
     if (walls.length > 0) {
       const bestWall = walls[0];
@@ -520,9 +528,10 @@ function chooseSearchMove(
     return { type: 'move', to: moves[0] };
   }
 
-  // Strictly disable wall candidates when AI has 0 walls left
+  // Strictly disable wall candidates when AI has fewer than 1 wall left
+  const aiCanWall = hasWallsAvailable(sim.wallsLeft[aiPlayer]);
   const rootWalls =
-    sim.wallsLeft[aiPlayer] > 0 && maxRootWalls > 0
+    aiCanWall && maxRootWalls > 0
       ? generateCandidateWalls(sim, aiPlayer, maxRootWalls, true)
       : [];
 
@@ -551,7 +560,7 @@ function chooseSearchMove(
   }
 
   // Evaluate top candidate walls ONLY if AI still has walls remaining
-  if (sim.wallsLeft[aiPlayer] > 0) {
+  if (aiCanWall) {
     for (let i = 0; i < rootWalls.length; i++) {
       const w = rootWalls[i];
       if (!validateWallPlacementInGrid(sim.grid, sim.positions, w.row, w.col, w.orientation).valid) {
@@ -584,6 +593,32 @@ function chooseSearchMove(
 }
 
 /**
+ * Evaluates all legal pawn moves and returns the best strategic legal pawn move,
+ * avoiding immediate oscillation and breaking ties toward center control.
+ */
+export function chooseBestLegalPawnMove(
+  state: GameState,
+  player?: Player,
+): GameAction | null {
+  if (!isValidAIState(state)) return null;
+  const active = isValidPlayer(player) ? player : state.turn;
+  const sim: SimState = {
+    grid: buildWallGrid(state.walls),
+    positions: { blue: { ...state.positions.blue }, red: { ...state.positions.red } },
+    wallsLeft: { ...state.wallsLeft },
+    turn: active,
+  };
+  const orderedMoves = getOrderedMoves(sim, active, getRecentPositions(state, active));
+  for (let i = 0; i < orderedMoves.length; i++) {
+    const candidate: GameAction = { type: 'move', to: orderedMoves[i] };
+    if (isActionLegal(state, candidate, active)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
  * Safe variant returning null instead of throwing when no legal moves exist.
  */
 export function chooseSafeAIMove(
@@ -594,6 +629,9 @@ export function chooseSafeAIMove(
   if (!isValidAIState(state)) return null;
   const aiPlayer = state.turn;
   const safeRng = typeof rng === 'function' ? rng : Math.random;
+  const aiCanWall = hasWallsAvailable(state.wallsLeft[aiPlayer]);
+  const blueWalls = Math.max(0, Math.floor(state.wallsLeft.blue));
+  const redWalls = Math.max(0, Math.floor(state.wallsLeft.red));
   let chosen: GameAction | null = null;
 
   switch (difficulty) {
@@ -604,25 +642,25 @@ export function chooseSafeAIMove(
       chosen = chooseMediumMove(state, aiPlayer, safeRng);
       break;
     case 'hard': {
-      const bothEmpty = state.wallsLeft.blue <= 0 && state.wallsLeft.red <= 0;
+      const bothEmpty = blueWalls === 0 && redWalls === 0;
       chosen = chooseSearchMove(
         state,
         aiPlayer,
         bothEmpty ? 4 : 2,
-        state.wallsLeft[aiPlayer] > 0 ? 10 : 0,
+        aiCanWall ? 10 : 0,
         bothEmpty ? 0 : 5,
         safeRng,
       );
       break;
     }
     case 'expert': {
-      const totalWallsLeft = Math.max(0, state.wallsLeft.blue) + Math.max(0, state.wallsLeft.red);
+      const totalWallsLeft = blueWalls + redWalls;
       const depth = totalWallsLeft === 0 ? 5 : totalWallsLeft <= 6 ? 4 : 3;
       chosen = chooseSearchMove(
         state,
         aiPlayer,
         depth,
-        state.wallsLeft[aiPlayer] > 0 ? 10 : 0,
+        aiCanWall ? 10 : 0,
         totalWallsLeft === 0 ? 0 : 4,
         safeRng,
       );
@@ -632,8 +670,8 @@ export function chooseSafeAIMove(
       return null;
   }
 
-  // Strictly block any wall action if AI has zero walls left
-  if (chosen && chosen.type === 'wall' && state.wallsLeft[aiPlayer] <= 0) {
+  // Strictly block any wall action if AI has fewer than 1 wall left
+  if (chosen && chosen.type === 'wall' && !aiCanWall) {
     chosen = null;
   }
 
@@ -643,21 +681,7 @@ export function chooseSafeAIMove(
   }
 
   // Fallback to best available legal pawn move (avoiding repetition)
-  const sim: SimState = {
-    grid: buildWallGrid(state.walls),
-    positions: { blue: { ...state.positions.blue }, red: { ...state.positions.red } },
-    wallsLeft: { ...state.wallsLeft },
-    turn: aiPlayer,
-  };
-  const fallbackMoves = getOrderedMoves(sim, aiPlayer, getRecentPositions(state, aiPlayer));
-  for (let i = 0; i < fallbackMoves.length; i++) {
-    const candidate: GameAction = { type: 'move', to: fallbackMoves[i] };
-    if (isActionLegal(state, candidate, aiPlayer)) {
-      return candidate;
-    }
-  }
-
-  return null;
+  return chooseBestLegalPawnMove(state, aiPlayer);
 }
 
 /**

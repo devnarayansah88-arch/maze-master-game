@@ -23,13 +23,11 @@ import {
 import {
   applyAction,
   createInitialGameState,
-  getLegalMoves,
-  getShortestPathDistance,
   isValidPawnMove,
   undoLastTurn,
   wallValidationMessage,
 } from './game/rules';
-import { chooseSafeAIMove } from './game/ai';
+import { chooseBestLegalPawnMove, chooseSafeAIMove } from './game/ai';
 import {
   loadProfile,
   recordMatchOutcome,
@@ -579,21 +577,9 @@ export default function App() {
         aiAction = null;
       }
 
-      // Secondary safety fallback: pick shortest-path legal pawn move if needed
+      // Secondary safety fallback: pick the best strategic legal pawn move if needed
       if (!aiAction) {
-        const legal = getLegalMoves(current, current.turn);
-        if (legal.length > 0) {
-          let best = legal[0];
-          let bestDist = getShortestPathDistance(current.walls, best, current.turn);
-          for (let i = 1; i < legal.length; i++) {
-            const d = getShortestPathDistance(current.walls, legal[i], current.turn);
-            if (d !== -1 && (bestDist === -1 || d < bestDist)) {
-              best = legal[i];
-              bestDist = d;
-            }
-          }
-          aiAction = { type: 'move' as const, to: best };
-        }
+        aiAction = chooseBestLegalPawnMove(current, current.turn);
       }
 
       if (!aiAction) {
@@ -604,14 +590,14 @@ export default function App() {
 
       let res = applyAction(current, aiAction);
       if (!res.ok) {
-        // Fallback to any guaranteed-legal pawn move if AI action was unexpectedly rejected
-        const legal = getLegalMoves(current, current.turn);
-        for (let i = 0; i < legal.length; i++) {
-          const attempt = applyAction(current, { type: 'move', to: legal[i] });
+        // If a selected action (e.g., wall placement) fails validation, fall back
+        // to the best available legal pawn move instead of picking an arbitrary direction.
+        const fallbackMove = chooseBestLegalPawnMove(current, current.turn);
+        if (fallbackMove) {
+          const attempt = applyAction(current, fallbackMove);
           if (attempt.ok) {
-            aiAction = { type: 'move', to: legal[i] };
+            aiAction = fallbackMove;
             res = attempt;
-            break;
           }
         }
       }
@@ -629,6 +615,7 @@ export default function App() {
         } else {
           soundEngine.playWallPlace();
         }
+        gameStateRef.current = res.nextState;
         setGameState(res.nextState);
         if (res.nextState.winner !== null) {
           finalizeCompletedMatch(

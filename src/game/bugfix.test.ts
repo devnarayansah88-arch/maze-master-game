@@ -9,7 +9,7 @@ import {
   isValidPawnMove,
   validateWallPlacement,
 } from './rules';
-import { chooseAIMove, chooseSafeAIMove } from './ai';
+import { chooseAIMove, chooseBestLegalPawnMove, chooseSafeAIMove } from './ai';
 import type { AIDifficulty, GameState, Player } from './types';
 
 function seededRng(seed: number): () => number {
@@ -288,4 +288,144 @@ test('chooseSafeAIMove safely handles null, undefined, missing positions, incomp
     assert.equal(isActionLegal(zeroWallState, zeroAction, 'red'), true);
   }
 });
+
+test('regression: chooseBestLegalPawnMove selects best strategic forward move (never raw UP for Red) and handles jumps/diagonals', () => {
+  // Open board for Red at (2, 4): raw getLegalMoves()[0] is UP (1,4), away from goal row 8.
+  // Best strategic pawn move must advance DOWN to (3, 4).
+  const openRed = makeState({
+    positions: { blue: { row: 6, col: 4 }, red: { row: 2, col: 4 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+  });
+  const bestRed = chooseBestLegalPawnMove(openRed, 'red');
+  assert.deepEqual(bestRed, { type: 'move', to: { row: 3, col: 4 } });
+  assert.equal(isActionLegal(openRed, bestRed!, 'red'), true);
+
+  // Open board for Blue at (6, 4): must advance UP to (5, 4).
+  const openBlue = makeState({
+    positions: { blue: { row: 6, col: 4 }, red: { row: 2, col: 4 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'blue',
+  });
+  const bestBlue = chooseBestLegalPawnMove(openBlue, 'blue');
+  assert.deepEqual(bestBlue, { type: 'move', to: { row: 5, col: 4 } });
+
+  // Simulated wall-action rejection fallback: invalid wall fails applyAction,
+  // chooseBestLegalPawnMove completes the turn cleanly with the optimal move.
+  const invalidWall = { type: 'wall' as const, wall: { row: 0, col: 0, orientation: 'H' as const } };
+  const wallAttempt = applyAction(openRed, invalidWall);
+  assert.equal(wallAttempt.ok, false);
+  assert.equal(wallAttempt.reason, 'no_walls_left');
+  const fallback = chooseBestLegalPawnMove(openRed, openRed.turn);
+  assert.ok(fallback !== null);
+  const fallbackRes = applyAction(openRed, fallback);
+  assert.equal(fallbackRes.ok, true);
+  assert.equal(fallbackRes.nextState.turn, 'blue');
+  assert.equal(fallbackRes.nextState.turnCount, 1);
+  assert.deepEqual(fallbackRes.nextState.positions.red, { row: 3, col: 4 });
+
+  // Straight jump preferred over stepping sideways
+  const jumpState = makeState({
+    positions: { blue: { row: 4, col: 4 }, red: { row: 3, col: 4 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+  });
+  assert.deepEqual(chooseBestLegalPawnMove(jumpState, 'red'), { type: 'move', to: { row: 5, col: 4 } });
+});
+
+test('regression: AI transitions cleanly from 10 walls -> 1 wall -> 0 walls, handles sub-1/negative wall counts, and respects limited pawn moves', () => {
+  const difficulties: AIDifficulty[] = ['easy', 'medium', 'hard', 'expert'];
+
+  // 1-wall -> 0-wall transition: after spending its last wall, AI strictly switches to pawn moves
+  for (const diff of difficulties) {
+    const oneWallState = makeState({
+      positions: { blue: { row: 6, col: 4 }, red: { row: 2, col: 4 } },
+      wallsLeft: { blue: 4, red: 1 },
+      turn: 'red',
+    });
+    const first = chooseSafeAIMove(oneWallState, diff, () => 0.05);
+    assert.ok(first !== null);
+    assert.equal(isActionLegal(oneWallState, first, 'red'), true);
+    const afterFirst = applyAction(oneWallState, first, 100);
+    assert.equal(afterFirst.ok, true);
+
+    // If Red used its last wall, force next turn back to Red with 0 walls left
+    const zeroFollowup =
+      first.type === 'wall'
+        ? applyAction(afterFirst.nextState, { type: 'move', to: { row: 5, col: 4 } }, 200).nextState
+        : makeState({
+            ...afterFirst.nextState,
+            wallsLeft: { blue: 4, red: 0 },
+            turn: 'red',
+          });
+    assert.equal(zeroFollowup.wallsLeft.red, 0);
+    const second = chooseSafeAIMove(zeroFollowup, diff, () => 0.05);
+    assert.ok(second !== null);
+    assert.equal(second.type, 'move', `${diff} must switch to pawn movement once walls hit 0`);
+    assert.equal(isActionLegal(zeroFollowup, second, 'red'), true);
+    const afterSecond = applyAction(zeroFollowup, second, 300);
+    assert.equal(afterSecond.ok, true);
+    assert.equal(afterSecond.nextState.turn, 'blue');
+  }
+
+  // Fractional (< 1) and negative wall counts strictly disallow wall placement
+  for (const wallCount of [0, -1, 0.5]) {
+    const edgeState = makeState({
+      positions: { blue: { row: 6, col: 4 }, red: { row: 2, col: 4 } },
+      wallsLeft: { blue: 5, red: wallCount },
+      turn: 'red',
+    });
+    for (const diff of difficulties) {
+      const action = chooseSafeAIMove(edgeState, diff, () => 0.01);
+      assert.ok(action !== null);
+      assert.equal(action.type, 'move', `${diff} attempted wall with wallsLeft=${wallCount}`);
+      assert.equal(isActionLegal(edgeState, action, 'red'), true);
+    }
+  }
+
+  // Limited pawn moves: only 1 legal move available in a walled corridor (straight jump out)
+  const singleMoveState = makeState({
+    positions: { blue: { row: 3, col: 0 }, red: { row: 2, col: 0 } },
+    walls: [
+      { row: 0, col: 0, orientation: 'V', owner: 'blue', placedAtTurn: 1 },
+      { row: 2, col: 0, orientation: 'V', owner: 'blue', placedAtTurn: 2 },
+      { row: 1, col: 0, orientation: 'H', owner: 'blue', placedAtTurn: 3 },
+    ],
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+  });
+  assert.deepEqual(getLegalMoves(singleMoveState, 'red'), [{ row: 4, col: 0 }]);
+  for (const diff of difficulties) {
+    const action = chooseSafeAIMove(singleMoveState, diff, () => 0.5);
+    assert.deepEqual(action, { type: 'move', to: { row: 4, col: 0 } });
+    const res = applyAction(singleMoveState, action!);
+    assert.equal(res.ok, true);
+    assert.equal(res.nextState.turn, 'blue');
+  }
+
+  // Limited pawn moves: 2 legal moves with blocked straight jump -> must take diagonal sidestep or retreat
+  const twoMoveState = makeState({
+    positions: { blue: { row: 4, col: 4 }, red: { row: 3, col: 4 } },
+    walls: [
+      { row: 4, col: 4, orientation: 'H', owner: 'blue', placedAtTurn: 1 },
+      { row: 4, col: 3, orientation: 'V', owner: 'blue', placedAtTurn: 2 },
+      { row: 3, col: 3, orientation: 'V', owner: 'blue', placedAtTurn: 3 },
+      { row: 2, col: 4, orientation: 'V', owner: 'blue', placedAtTurn: 4 },
+    ],
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+  });
+  const twoLegal = getLegalMoves(twoMoveState, 'red');
+  assert.equal(twoLegal.length, 2);
+  for (const diff of difficulties) {
+    const action = chooseSafeAIMove(twoMoveState, diff, () => 0.5);
+    assert.ok(action !== null);
+    assert.equal(action.type, 'move');
+    assert.equal(isActionLegal(twoMoveState, action, 'red'), true);
+    const res = applyAction(twoMoveState, action);
+    assert.equal(res.ok, true);
+    assert.equal(res.nextState.turn, 'blue');
+  }
+});
+
 
