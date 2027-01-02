@@ -241,13 +241,32 @@ function generateCandidateWalls(
 }
 
 /**
+ * Tie-breaker for terminal win/loss positions so the AI still prefers shorter
+ * distance to its own goal and longer distance for the opponent.
+ * Bounded to [-81, +81], strictly smaller than the ply margin (depth * 200)
+ * and strictly larger than root tie-break noise (+/-0.025).
+ */
+function terminalProgressTieBreak(sim: SimState, perspective: Player): number {
+  const opp = otherPlayer(perspective);
+  const rawMy = getShortestPathDistanceInGrid(sim.grid, sim.positions[perspective], GOAL_ROW[perspective]);
+  const rawOpp = getShortestPathDistanceInGrid(sim.grid, sim.positions[opp], GOAL_ROW[opp]);
+  const safeMy = rawMy === -1 ? 81 : rawMy;
+  const safeOpp = rawOpp === -1 ? 81 : rawOpp;
+  return safeOpp - safeMy;
+}
+
+/**
  * Evaluates position from `perspective` player's point of view (higher is better).
  */
 function evaluateSim(sim: SimState, perspective: Player): number {
   const opp = otherPlayer(perspective);
 
-  if (sim.positions[perspective].row === GOAL_ROW[perspective]) return INF;
-  if (sim.positions[opp].row === GOAL_ROW[opp]) return -INF;
+  if (sim.positions[perspective].row === GOAL_ROW[perspective]) {
+    return INF + terminalProgressTieBreak(sim, perspective);
+  }
+  if (sim.positions[opp].row === GOAL_ROW[opp]) {
+    return -INF + terminalProgressTieBreak(sim, perspective);
+  }
 
   const myDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[perspective], GOAL_ROW[perspective]);
   const oppDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[opp], GOAL_ROW[opp]);
@@ -261,11 +280,11 @@ function evaluateSim(sim: SimState, perspective: Player): number {
   // Tempo bonus: being the player to move is worth ~half a step
   score += sim.turn === perspective ? 4.2 : -4.2;
 
-  // Wall inventory value (properly evaluates 0-wall states as 0)
+  // Wall inventory value (~0.71–0.89 steps per wall; properly evaluates 0-wall states as 0)
   const myWalls = Math.max(0, sim.wallsLeft[perspective]);
   const oppWalls = Math.max(0, sim.wallsLeft[opp]);
-  const myWallVal = myWalls * (3.1 + Math.min(oppDist, 8) * 0.2);
-  const oppWallVal = oppWalls * (3.1 + Math.min(myDist, 8) * 0.2);
+  const myWallVal = myWalls * (10.0 + Math.min(oppDist, 8) * 0.3);
+  const oppWallVal = oppWalls * (10.0 + Math.min(myDist, 8) * 0.3);
   score += myWallVal - oppWallVal;
 
   // Subtle positional rewards: center control & mobility
@@ -319,8 +338,12 @@ function alphabeta(
   maxWallsPerNode: number,
 ): number {
   const opp = otherPlayer(perspective);
-  if (sim.positions[perspective].row === GOAL_ROW[perspective]) return INF + depth;
-  if (sim.positions[opp].row === GOAL_ROW[opp]) return -INF - depth;
+  if (sim.positions[perspective].row === GOAL_ROW[perspective]) {
+    return INF + depth * 200 + terminalProgressTieBreak(sim, perspective);
+  }
+  if (sim.positions[opp].row === GOAL_ROW[opp]) {
+    return -INF - depth * 200 + terminalProgressTieBreak(sim, perspective);
+  }
   if (depth === 0) return evaluateSim(sim, perspective);
 
   const active = sim.turn;
@@ -440,8 +463,13 @@ function chooseEasyMove(state: GameState, aiPlayer: Player, rng: () => number): 
   }
 
   // Usually move toward goal, occasionally pick 2nd best legal move if not a pure reversal
+  // or a steep retreat away from the goal.
   if (moves.length > 1 && rng() < 0.35 && repetitionPenalty(moves[1], recent) === 0) {
-    return { type: 'move', to: moves[1] };
+    const bestDist = getShortestPathDistanceInGrid(sim.grid, moves[0], GOAL_ROW[aiPlayer]);
+    const altDist = getShortestPathDistanceInGrid(sim.grid, moves[1], GOAL_ROW[aiPlayer]);
+    if (altDist !== -1 && (bestDist === -1 || altDist <= bestDist + 1)) {
+      return { type: 'move', to: moves[1] };
+    }
   }
   return { type: 'move', to: moves[0] };
 }
@@ -545,10 +573,11 @@ function chooseSearchMove(
   for (let i = 0; i < moves.length; i++) {
     sim.positions[aiPlayer] = moves[i];
     sim.turn = otherPlayer(aiPlayer);
-    const val =
-      alphabeta(sim, depth - 1, alpha, beta, false, aiPlayer, maxInnerWalls) -
-      repetitionPenalty(moves[i], recent) +
-      (rng() - 0.5) * 0.05;
+    const rawVal = alphabeta(sim, depth - 1, alpha, beta, false, aiPlayer, maxInnerWalls);
+    const rep = repetitionPenalty(moves[i], recent);
+    // In forced win/loss lines, keep repetition penalty strictly below 1 step of goal progress
+    const appliedRep = Math.abs(rawVal) >= INF - 1000 ? Math.min(0.45, rep * 0.05) : rep;
+    const val = rawVal - appliedRep + (rng() - 0.5) * 0.05;
     sim.turn = aiPlayer;
     sim.positions[aiPlayer] = prevPos;
 
@@ -643,12 +672,21 @@ export function chooseSafeAIMove(
       break;
     case 'hard': {
       const bothEmpty = blueWalls === 0 && redWalls === 0;
+      const opp = otherPlayer(aiPlayer);
+      const oppDist = !aiCanWall
+        ? getShortestPathDistanceInGrid(
+            buildWallGrid(state.walls),
+            state.positions[opp],
+            GOAL_ROW[opp],
+          )
+        : 99;
+      const depth = bothEmpty ? 4 : !aiCanWall ? (oppDist !== -1 && oppDist <= 2 ? 4 : 3) : 2;
       chosen = chooseSearchMove(
         state,
         aiPlayer,
-        bothEmpty ? 4 : 2,
+        depth,
         aiCanWall ? 10 : 0,
-        bothEmpty ? 0 : 5,
+        bothEmpty ? 0 : oppDist !== -1 && oppDist <= 2 && !aiCanWall ? 2 : 5,
         safeRng,
       );
       break;
@@ -661,7 +699,7 @@ export function chooseSafeAIMove(
         aiPlayer,
         depth,
         aiCanWall ? 10 : 0,
-        totalWallsLeft === 0 ? 0 : 4,
+        totalWallsLeft === 0 ? 0 : 5,
         safeRng,
       );
       break;

@@ -5,6 +5,8 @@ import {
   classifyPawnMove,
   createInitialGameState,
   getLegalMoves,
+  getShortestPathDistance,
+  GOAL_ROW,
   isActionLegal,
   isValidPawnMove,
   validateWallPlacement,
@@ -428,4 +430,264 @@ test('regression: AI transitions cleanly from 10 walls -> 1 wall -> 0 walls, han
   }
 });
 
+test('regression: Red and Blue correctly recognize their goal directions across all 4 AI difficulties', () => {
+  assert.equal(GOAL_ROW.red, 8);
+  assert.equal(GOAL_ROW.blue, 0);
+
+  const difficulties: AIDifficulty[] = ['easy', 'medium', 'hard', 'expert'];
+
+  // Open board: Red starts at row 3, must move DOWN toward row 8 (increasing row)
+  const redState = makeState({
+    positions: { blue: { row: 7, col: 0 }, red: { row: 3, col: 4 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+  });
+  const redStartDist = getShortestPathDistance(redState.walls, redState.positions.red, 'red');
+  assert.equal(redStartDist, 5);
+
+  // Open board: Blue starts at row 5, must move UP toward row 0 (decreasing row)
+  const blueState = makeState({
+    positions: { blue: { row: 5, col: 4 }, red: { row: 1, col: 8 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'blue',
+  });
+  const blueStartDist = getShortestPathDistance(blueState.walls, blueState.positions.blue, 'blue');
+  assert.equal(blueStartDist, 5);
+
+  for (const diff of difficulties) {
+    const redMove = chooseSafeAIMove(redState, diff, () => 0.9);
+    assert.ok(redMove !== null && redMove.type === 'move');
+    assert.equal(isActionLegal(redState, redMove, 'red'), true);
+    assert.equal(redMove.to.row, 4, `${diff} Red must move DOWN toward GOAL_ROW 8`);
+
+    const blueMove = chooseSafeAIMove(blueState, diff, () => 0.9);
+    assert.ok(blueMove !== null && blueMove.type === 'move');
+    assert.equal(isActionLegal(blueState, blueMove, 'blue'), true);
+    assert.equal(blueMove.to.row, 4, `${diff} Blue must move UP toward GOAL_ROW 0`);
+  }
+
+  // Even when Easy triggers its 35% variety roll, it never retreats away from its goal row
+  const easyRedAlt = chooseSafeAIMove(redState, 'easy', () => 0.1);
+  assert.ok(easyRedAlt !== null && easyRedAlt.type === 'move' && easyRedAlt.to.row >= 3);
+  const easyBlueAlt = chooseSafeAIMove(blueState, 'easy', () => 0.1);
+  assert.ok(easyBlueAlt !== null && easyBlueAlt.type === 'move' && easyBlueAlt.to.row <= 5);
+});
+
+test('regression: zero-wall AI chooses goal-progress moves even in forced-loss positions and with repetition history', () => {
+  const difficulties: AIDifficulty[] = ['easy', 'medium', 'hard', 'expert'];
+
+  // Blue is 1 step from winning (row 1 -> row 0). Every Red move loses next turn (-INF - depth).
+  // Previously, Hard/Expert tie-broke arbitrarily or via repetitionPenalty and moved UP away from row 8.
+  const forcedLoss1 = makeState({
+    positions: { blue: { row: 1, col: 1 }, red: { row: 6, col: 5 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+    history: [
+      {
+        player: 'red',
+        action: { type: 'move', to: { row: 6, col: 5 } },
+        prevPos: { row: 7, col: 5 },
+        prevWallsLeft: { blue: 0, red: 0 },
+      },
+    ],
+  });
+
+  for (const diff of difficulties) {
+    for (let trial = 0; trial < 5; trial++) {
+      const action = chooseSafeAIMove(forcedLoss1, diff, seededRng(100 + trial * 17));
+      assert.ok(action !== null && action.type === 'move');
+      assert.equal(isActionLegal(forcedLoss1, action, 'red'), true);
+      if (diff === 'hard' || diff === 'expert') {
+        assert.deepEqual(
+          action.to,
+          { row: 7, col: 5 },
+          `${diff} Red facing forced loss (blueD=1) must advance DOWN to (7,5), even with repetition history`,
+        );
+      } else {
+        assert.ok(
+          action.to.row >= 6,
+          `${diff} Red facing forced loss (blueD=1) must not retreat UP (got ${JSON.stringify(action.to)})`,
+        );
+      }
+    }
+  }
+
+  // Without repetition penalty on (7,5), all 4 difficulties pick (7,5)
+  const forcedLoss1Clean = makeState({
+    positions: { blue: { row: 1, col: 1 }, red: { row: 6, col: 5 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+  });
+  for (const diff of difficulties) {
+    const action = chooseSafeAIMove(forcedLoss1Clean, diff, () => 0.9);
+    assert.ok(action !== null && action.type === 'move');
+    assert.deepEqual(action.to, { row: 7, col: 5 }, `${diff} must pick optimal goal-progress move (7,5)`);
+  }
+
+  // Blue is 2 steps from winning (row 2 -> row 0). Red at (5,4) with zero walls.
+  // Forward move (6,4) gives d=2; backward UP (4,4) gives d=4.
+  const forcedLoss2 = makeState({
+    positions: { blue: { row: 2, col: 1 }, red: { row: 5, col: 4 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+    history: [
+      {
+        player: 'red',
+        action: { type: 'move', to: { row: 5, col: 4 } },
+        prevPos: { row: 6, col: 4 },
+        prevWallsLeft: { blue: 0, red: 0 },
+      },
+    ],
+  });
+
+  for (const diff of difficulties) {
+    for (let trial = 0; trial < 5; trial++) {
+      const action = chooseSafeAIMove(forcedLoss2, diff, seededRng(500 + trial * 23));
+      assert.ok(action !== null && action.type === 'move');
+      assert.equal(isActionLegal(forcedLoss2, action, 'red'), true);
+      if (diff === 'hard' || diff === 'expert') {
+        assert.ok(
+          action.to.row > 5,
+          `${diff} Red facing forced loss (blueD=2) must move DOWN toward goal (got ${JSON.stringify(action.to)})`,
+        );
+      } else {
+        assert.ok(
+          action.to.row >= 5,
+          `${diff} Red facing forced loss (blueD=2) must not move UP away from goal (got ${JSON.stringify(action.to)})`,
+        );
+      }
+    }
+  }
+});
+
+test('regression: zero-wall Easy AI does not blindly pick a +2 distance backward move when a forward move exists', () => {
+  // Red on right edge at (4,8), with history making sideways (4,7) penalized so UP (3,8) is moves[1]
+  const edgeState = makeState({
+    positions: { blue: { row: 6, col: 0 }, red: { row: 4, col: 8 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+    history: [
+      {
+        player: 'red',
+        action: { type: 'move', to: { row: 4, col: 8 } },
+        prevPos: { row: 4, col: 7 },
+        prevWallsLeft: { blue: 0, red: 0 },
+      },
+    ],
+  });
+
+  // rng returning 0.05 triggers the 35% variety branch in chooseEasyMove
+  const action = chooseSafeAIMove(edgeState, 'easy', () => 0.05);
+  assert.ok(action !== null && action.type === 'move');
+  assert.equal(isActionLegal(edgeState, action, 'red'), true);
+  assert.deepEqual(action.to, { row: 5, col: 8 });
+});
+
+test('regression: all 4 difficulties remain legal and preserve tactical backward detours when walls exist', () => {
+  // GAME 18 TURN 19 tactical position: Red (4,5) has 0 walls, Blue (3,4) has 5 walls.
+  // A wall H(5,0) from Blue threatens a longer detour if Red steps forward blindly.
+  const tacticalState = makeState({
+    positions: { blue: { row: 3, col: 4 }, red: { row: 4, col: 5 } },
+    walls: [
+      { row: 7, col: 4, orientation: 'H', owner: 'red', placedAtTurn: 1 },
+      { row: 5, col: 2, orientation: 'H', owner: 'blue', placedAtTurn: 2 },
+      { row: 5, col: 4, orientation: 'H', owner: 'blue', placedAtTurn: 4 },
+      { row: 4, col: 5, orientation: 'V', owner: 'blue', placedAtTurn: 6 },
+      { row: 2, col: 5, orientation: 'V', owner: 'blue', placedAtTurn: 8 },
+    ],
+    wallsLeft: { blue: 5, red: 0 },
+    turn: 'red',
+  });
+
+  const difficulties: AIDifficulty[] = ['easy', 'medium', 'hard', 'expert'];
+  for (const diff of difficulties) {
+    const action = chooseSafeAIMove(tacticalState, diff, () => 0.9);
+    assert.ok(action !== null && action.type === 'move', `${diff} must pick a legal pawn move`);
+    assert.equal(isActionLegal(tacticalState, action, 'red'), true);
+  }
+  // Expert is NOT forbidden from taking the legitimate tactical retreat (3,5)
+  const expertMove = chooseSafeAIMove(tacticalState, 'expert', () => 0.5);
+  assert.ok(expertMove !== null && expertMove.type === 'move');
+  assert.deepEqual(expertMove.to, { row: 3, col: 5 });
+});
+
+test('balance & fairness: all 4 AI modes follow identical rules as Blue and Red across 10, 5, 1, and 0 walls', () => {
+  const difficulties: AIDifficulty[] = ['easy', 'medium', 'hard', 'expert'];
+  const wallCounts = [10, 5, 1, 0];
+
+  for (const diff of difficulties) {
+    for (const wc of wallCounts) {
+      let s = makeState({ wallsLeft: { blue: wc, red: wc }, turn: 'blue' });
+      const rng = seededRng(diff.length * 401 + wc * 29);
+      let plies = 0;
+
+      while (s.winner === null && plies < 120) {
+        const active = s.turn;
+        const wallsBefore = s.wallsLeft[active];
+        const action = chooseSafeAIMove(s, diff, rng);
+        assert.ok(action !== null, `${diff} (${wc}w) stuck on ply ${plies}`);
+        assert.equal(isActionLegal(s, action, active), true, `${diff} (${wc}w) made illegal move`);
+        if (action.type === 'wall') {
+          assert.ok(wallsBefore >= 1, `${diff} placed wall with ${wallsBefore} walls left`);
+        }
+        const res = applyAction(s, action, plies * 100);
+        assert.equal(res.ok, true);
+        // Strict fairness: turn alternates while match is active, inventory never increases or drops below 0
+        if (res.nextState.winner === null) {
+          assert.notEqual(res.nextState.turn, active);
+        }
+        assert.ok(res.nextState.wallsLeft[active] >= 0 && res.nextState.wallsLeft[active] <= wallsBefore);
+        assert.equal(res.nextState.wallsLeft[active === 'blue' ? 'red' : 'blue'], s.wallsLeft[active === 'blue' ? 'red' : 'blue']);
+        s = res.nextState;
+        plies++;
+      }
+      assert.ok(s.winner !== null, `${diff} (${wc}w) failed to finish within 120 plies`);
+    }
+  }
+});
+
+test('balance: difficulty ladder maintains clear strength separation (medium > easy, expert > easy/medium)', () => {
+  const playMatch = (a: AIDifficulty, b: AIDifficulty, aColor: Player, wc: number, seed: number): Player | null => {
+    let s = makeState({ wallsLeft: { blue: wc, red: wc }, turn: 'blue' });
+    const r = seededRng(seed);
+    let plies = 0;
+    while (s.winner === null && plies < 140) {
+      const act = chooseSafeAIMove(s, s.turn === aColor ? a : b, r);
+      assert.ok(act !== null);
+      const res = applyAction(s, act, plies * 100);
+      assert.equal(res.ok, true);
+      s = res.nextState;
+      plies++;
+    }
+    return s.winner;
+  };
+
+  // Medium decisively beats Easy across both colors (10w and 5w)
+  let medWins = 0;
+  let total = 0;
+  for (const wc of [10, 5]) {
+    for (const c of ['blue', 'red'] as Player[]) {
+      for (let i = 0; i < 3; i++) {
+        if (playMatch('medium', 'easy', c, wc, wc * 100 + (c === 'blue' ? 1 : 2) + i * 19) === c) {
+          medWins++;
+        }
+        total++;
+      }
+    }
+  }
+  assert.ok(medWins >= 10, `Expected medium to beat easy at least 10/12 times, got ${medWins}/${total}`);
+
+  // Expert decisively beats Easy across both colors (10w and 5w)
+  let expVsEasy = 0;
+  for (const wc of [10, 5]) {
+    for (const c of ['blue', 'red'] as Player[]) {
+      for (let i = 0; i < 2; i++) {
+        if (playMatch('expert', 'easy', c, wc, wc * 200 + (c === 'blue' ? 3 : 4) + i * 23) === c) {
+          expVsEasy++;
+        }
+      }
+    }
+  }
+  assert.ok(expVsEasy >= 7, `Expected expert to beat easy at least 7/8 times, got ${expVsEasy}/8`);
+});
 
