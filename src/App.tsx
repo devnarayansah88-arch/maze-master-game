@@ -29,6 +29,16 @@ import {
 } from './game/rules';
 import { chooseBestLegalPawnMove, chooseSafeAIMove } from './game/ai';
 import {
+  analyzeHumanStrategy,
+  finalizeHumanMatch,
+  loadHumanLearning,
+  recordHumanDecision,
+  resetHumanLearning,
+  rollbackHumanDecisions,
+  saveHumanLearning,
+  type HumanLearningMemory,
+} from './game/humanLearning';
+import {
   loadProfile,
   recordMatchOutcome,
   sanitizePlayerName,
@@ -174,6 +184,11 @@ export default function App() {
   gameStateRef.current = gameState;
   const profileRef = useRef(profile);
   profileRef.current = profile;
+  const [learningMemory, setLearningMemory] = useState<HumanLearningMemory>(() =>
+    loadHumanLearning(),
+  );
+  const learningRef = useRef(learningMemory);
+  learningRef.current = learningMemory;
   const tournamentRef = useRef(tournament);
   tournamentRef.current = tournament;
   const cameraLockedRef = useRef(cameraLocked);
@@ -220,6 +235,11 @@ export default function App() {
   useEffect(() => {
     saveTournament(tournament);
   }, [tournament]);
+
+  // Persist offline AI human-learning memory in its own isolated key
+  useEffect(() => {
+    saveHumanLearning(learningMemory);
+  }, [learningMemory]);
 
   // Mirror state to body[data-state] for accessibility & browser testing
   useEffect(() => {
@@ -429,6 +449,18 @@ export default function App() {
       setProfile(updatedProfile);
       setLastReward(reward);
 
+      // Link final outcome to human strategy learning (AI-controlled modes only, idempotent per matchId)
+      if (isAiControlledMode(mode)) {
+        const nextLearning = finalizeHumanMatch(learningRef.current, {
+          matchId,
+          gameMode: mode,
+          difficulty: diff,
+          winner: finalState.winner,
+        });
+        learningRef.current = nextLearning;
+        setLearningMemory(nextLearning);
+      }
+
       soundEngine.playVictory();
       const targetScreen: Screen =
         mode === 'tournament_local' || mode === 'tournament_ai' ? 'tournament_result' : 'winner';
@@ -572,7 +604,8 @@ export default function App() {
 
       let aiAction = null;
       try {
-        aiAction = chooseSafeAIMove(current, aiDifficulty);
+        const insights = analyzeHumanStrategy(learningRef.current, aiDifficulty);
+        aiAction = chooseSafeAIMove(current, aiDifficulty, Math.random, insights);
       } catch {
         aiAction = null;
       }
@@ -695,6 +728,20 @@ export default function App() {
         soundEngine.playMove(isJump);
         gameStateRef.current = res.nextState;
         setGameState(res.nextState);
+        if (isAiControlledMode(gameMode) && current.turn === 'blue') {
+          const nextLearning = recordHumanDecision(learningRef.current, {
+            matchId: currentMatchId,
+            gameMode,
+            difficulty: aiDifficulty,
+            stateBefore: current,
+            player: current.turn,
+            action: { type: 'move', to: coord },
+          });
+          if (nextLearning !== learningRef.current) {
+            learningRef.current = nextLearning;
+            setLearningMemory(nextLearning);
+          }
+        }
         if (res.nextState.winner !== null) {
           finalizeCompletedMatch(
             res.nextState,
@@ -736,12 +783,26 @@ export default function App() {
         gameStateRef.current = res.nextState;
         setGameState(res.nextState);
         setInputMode('move');
+        if (isAiControlledMode(gameMode) && current.turn === 'blue') {
+          const nextLearning = recordHumanDecision(learningRef.current, {
+            matchId: currentMatchId,
+            gameMode,
+            difficulty: aiDifficulty,
+            stateBefore: current,
+            player: current.turn,
+            action: { type: 'wall', wall: { row, col, orientation } },
+          });
+          if (nextLearning !== learningRef.current) {
+            learningRef.current = nextLearning;
+            setLearningMemory(nextLearning);
+          }
+        }
       } else {
         soundEngine.playInvalid();
         showToast(wallValidationMessage(res.reason as Parameters<typeof wallValidationMessage>[0]));
       }
     },
-    [screen, aiThinking, gameMode, showToast],
+    [screen, aiThinking, gameMode, aiDifficulty, currentMatchId, showToast],
   );
 
   const handleSetInputMode = useCallback(
@@ -835,9 +896,17 @@ export default function App() {
       isAiControlledMode(gameMode) && current.turn === 'blue' && current.history.length >= 2
         ? 2
         : 1;
+    if (isAiControlledMode(gameMode)) {
+      const targetTurn = Math.max(0, current.turnCount - steps);
+      const nextLearning = rollbackHumanDecisions(learningRef.current, currentMatchId, targetTurn);
+      if (nextLearning !== learningRef.current) {
+        learningRef.current = nextLearning;
+        setLearningMemory(nextLearning);
+      }
+    }
     setGameState((prev) => (prev.winner !== null ? prev : undoLastTurn(prev, steps)));
     setInputMode('move');
-  }, [aiThinking, screen, gameMode]);
+  }, [aiThinking, screen, gameMode, currentMatchId]);
 
   const handleRequestHint = useCallback(
     (expectedPlayer?: Player) => {
@@ -1346,6 +1415,17 @@ export default function App() {
           playerName={profile.name}
           activeLegalDoc={activeLegalDoc}
           onChangeLegalDoc={setActiveLegalDoc}
+          learningStats={{
+            moves: Math.round(learningMemory.totalHumanMoves),
+            matches: Math.round(learningMemory.totalMatches),
+          }}
+          onResetLearning={() => {
+            soundEngine.playUiClick();
+            const cleared = resetHumanLearning();
+            learningRef.current = cleared;
+            setLearningMemory(cleared);
+            showToast('AI learning data reset.');
+          }}
           onClose={() => {
             soundEngine.playUiClick();
             setActiveLegalDoc(null);

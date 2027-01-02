@@ -20,6 +20,7 @@ import {
   type Orientation,
   type Player,
 } from './types';
+import type { HumanStrategyInsights } from './humanLearning';
 
 interface SimState {
   grid: WallGrid;
@@ -54,6 +55,7 @@ export interface AIDecisionResult {
 
 export interface AISearchOptions {
   timeBudgetMs?: number;
+  learning?: HumanStrategyInsights | null;
 }
 
 const INF = 100000;
@@ -1077,7 +1079,98 @@ function negamax(
  * Legal shortest-path awareness, spots own immediate win & opponent win threat,
  * places occasional net-positive walls, and applies controlled mistakes without illegal/steep retreats.
  */
-function chooseEasyMove(state: GameState, aiPlayer: Player, rng: () => number): GameAction | null {
+/**
+ * Computes a strictly bounded, confidence-gated tactical adjustment from observed human habits.
+ * Always returns 0 when learning is absent/inactive or capped to keep forced wins, loss prevention,
+ * and difficulty separation strictly dominant.
+ */
+function computeLearningBonus(
+  action: GameAction,
+  sim: SimState,
+  aiPlayer: Player,
+  insights: HumanStrategyInsights | null | undefined,
+  maxAbsBonus: number,
+): number {
+  if (!insights || !insights.active || insights.confidence <= 0 || maxAbsBonus <= 0) {
+    return 0;
+  }
+  const conf = Math.min(1, Math.max(0, insights.confidence));
+  const opp = otherPlayer(aiPlayer);
+  const oppCol = sim.positions[opp].col;
+  let bonus = 0;
+
+  if (action.type === 'move') {
+    const col = action.to.col;
+    // Gently contest the human's preferred flank (left/right lane bias)
+    if (insights.preferredSide === 'left' && insights.sideStrength > 0.15) {
+      if (col <= 3) bonus += 0.45 * insights.sideStrength;
+      else if (col >= 6) bonus -= 0.2 * insights.sideStrength;
+    } else if (insights.preferredSide === 'right' && insights.sideStrength > 0.15) {
+      if (col >= 5) bonus += 0.45 * insights.sideStrength;
+      else if (col <= 2) bonus -= 0.2 * insights.sideStrength;
+    }
+
+    // Use learned column weights to stay near contested lanes
+    if (Array.isArray(insights.colWeights) && insights.colWeights.length === 9) {
+      bonus += Math.max(-0.25, Math.min(0.25, insights.colWeights[col] * 1.4));
+    }
+
+    // Against humans who frequently jump, subtly avoid lining up right in front of them without cover
+    if (insights.jumpTendency > 0.18) {
+      const dist = Math.abs(action.to.row - sim.positions[opp].row) + Math.abs(col - oppCol);
+      if (dist === 1) bonus -= 0.35 * insights.jumpTendency;
+    }
+
+    // In zero-wall endgames against humans who drift sideways/retreat, gently favor direct center pressure
+    if (sim.wallsLeft[aiPlayer] === 0 && sim.wallsLeft[opp] === 0 && insights.zeroWallRisk > 0.25) {
+      if (Math.abs(col - 4) <= 1) bonus += 0.25 * insights.zeroWallRisk;
+    }
+  } else {
+    const { row, col, orientation } = action.wall;
+    // Counter recurring human flank pushes with well-placed walls along that lane
+    if (insights.preferredSide === 'left' && insights.sideStrength > 0.15) {
+      if (col <= 3) bonus += 0.7 * insights.sideStrength;
+      else if (col >= 6) bonus -= 0.3 * insights.sideStrength;
+    } else if (insights.preferredSide === 'right' && insights.sideStrength > 0.15) {
+      if (col >= 4) bonus += 0.7 * insights.sideStrength;
+      else if (col <= 1) bonus -= 0.3 * insights.sideStrength;
+    }
+
+    // Counter strong orientation preference: vertical dividers cut horizontal-wall players' detours
+    if (insights.horizontalWallBias > 0.3 && orientation === 'V') {
+      bonus += 0.3 * insights.horizontalWallBias;
+    } else if (insights.horizontalWallBias < -0.3 && orientation === 'H') {
+      bonus += 0.3 * Math.abs(insights.horizontalWallBias);
+    }
+
+    // Respect human walling tempo: against heavy wallers, slightly reward conserving walls
+    if (insights.wallUsageRate > 0.38) {
+      bonus -= 0.45 * (insights.wallUsageRate - 0.35);
+    } else if (insights.wallUsageRate < 0.12 && insights.mistakeRate > 0.15) {
+      // Pure runners who rarely wall are slightly more vulnerable to well-timed blocking walls
+      bonus += 0.25;
+    }
+
+    // Mild awareness near recurring human wall hotspots (blocking near their familiar maze zone)
+    for (let i = 0; i < insights.topWallHotspots.length; i++) {
+      const hs = insights.topWallHotspots[i];
+      if (Math.abs(row - hs.row) + Math.abs(col - hs.col) <= 2) {
+        bonus += 0.18 * hs.weight;
+        break;
+      }
+    }
+  }
+
+  const scaled = bonus * conf;
+  return Math.max(-maxAbsBonus, Math.min(maxAbsBonus, scaled));
+}
+
+function chooseEasyMove(
+  state: GameState,
+  aiPlayer: Player,
+  rng: () => number,
+  learning?: HumanStrategyInsights | null,
+): GameAction | null {
   const sim = createSimState(state, aiPlayer);
   const recent = getRecentPositions(state, aiPlayer);
   const moves = getOrderedMoves(sim, aiPlayer, recent);
@@ -1146,6 +1239,19 @@ function chooseEasyMove(state: GameState, aiPlayer: Player, rng: () => number): 
       return { type: 'move', to: pool[1] };
     }
   }
+
+  // Gentle beginner-level learning tie-breaker on equal shortest-path moves (never overrides tactics)
+  if (learning && learning.active && learning.confidence >= 0.25 && pool.length > 1) {
+    const d0 = getShortestPathDistanceInGrid(sim.grid, pool[0], GOAL_ROW[aiPlayer]);
+    const d1 = getShortestPathDistanceInGrid(sim.grid, pool[1], GOAL_ROW[aiPlayer]);
+    if (d0 !== -1 && d1 === d0 && repetitionPenalty(pool[1], recent) === 0) {
+      const b0 = computeLearningBonus({ type: 'move', to: pool[0] }, sim, aiPlayer, learning, 0.55);
+      const b1 = computeLearningBonus({ type: 'move', to: pool[1] }, sim, aiPlayer, learning, 0.55);
+      if (b1 > b0 + 0.08) {
+        return { type: 'move', to: pool[1] };
+      }
+    }
+  }
   return { type: 'move', to: pool[0] };
 }
 
@@ -1159,6 +1265,7 @@ function chooseMediumMove(
   aiPlayer: Player,
   rng: () => number,
   deadlineMs: number,
+  learning?: HumanStrategyInsights | null,
 ): { action: GameAction | null; stats: AISearchStats } {
   const t0 = performance.now();
   const opp = otherPlayer(aiPlayer);
@@ -1261,7 +1368,11 @@ function chooseMediumMove(
     unmakePawnMove(sim, aiPlayer, prev);
     const rep = repetitionPenalty(m, recent);
     const appliedRep = Math.abs(rawVal) >= TT_MATE_THRESHOLD ? Math.min(0.45, rep * 0.05) : rep;
-    const score = rawVal - appliedRep + (rng() - 0.5) * 0.95;
+    const learnAdj =
+      Math.abs(rawVal) >= TT_MATE_THRESHOLD
+        ? 0
+        : computeLearningBonus({ type: 'move', to: m }, sim, aiPlayer, learning, 1.6);
+    const score = rawVal - appliedRep + learnAdj + (rng() - 0.5) * 0.95;
     if (score > bestScore) {
       bestScore = score;
       bestAction = { type: 'move', to: m };
@@ -1284,10 +1395,18 @@ function chooseMediumMove(
       makeWallMove(sim, aiPlayer, w.row, w.col, w.orientation);
       const rawVal = evaluateReply(true);
       unmakeWallMove(sim, aiPlayer, w.row, w.col, w.orientation);
-      const score = rawVal + (rng() - 0.5) * 0.95;
+      const wallAction: GameAction = {
+        type: 'wall',
+        wall: { row: w.row, col: w.col, orientation: w.orientation },
+      };
+      const learnAdj =
+        Math.abs(rawVal) >= TT_MATE_THRESHOLD
+          ? 0
+          : computeLearningBonus(wallAction, sim, aiPlayer, learning, 1.6);
+      const score = rawVal + learnAdj + (rng() - 0.5) * 0.95;
       if (score > bestScore) {
         bestScore = score;
-        bestAction = { type: 'wall', wall: { row: w.row, col: w.col, orientation: w.orientation } };
+        bestAction = wallAction;
       }
     }
   }
@@ -1308,6 +1427,7 @@ interface RootSearchConfig {
   useTT: boolean;
   useQuiescence: boolean;
   noiseAmp: number;
+  learningWeightCap: number;
 }
 
 interface RootCandidate {
@@ -1326,6 +1446,7 @@ function runIterativeSearch(
   aiPlayer: Player,
   cfg: RootSearchConfig,
   rng: () => number,
+  learning?: HumanStrategyInsights | null,
 ): { action: GameAction | null; stats: AISearchStats } {
   const t0 = performance.now();
   const sim = createSimState(state, aiPlayer);
@@ -1458,6 +1579,7 @@ function runIterativeSearch(
 
       let adjusted = rawVal;
       let hadRep = false;
+      let hadLearnBias = false;
       if (cand.action.type === 'move') {
         const rep = repetitionPenalty(cand.action.to, recent);
         // In forced win/loss lines, keep repetition penalty strictly below 1 step of goal progress
@@ -1465,13 +1587,20 @@ function runIterativeSearch(
         hadRep = appliedRep > 0;
         adjusted -= appliedRep;
       }
+      if (cfg.learningWeightCap > 0 && Math.abs(rawVal) < TT_MATE_THRESHOLD) {
+        const learnAdj = computeLearningBonus(cand.action, sim, aiPlayer, learning, cfg.learningWeightCap);
+        if (learnAdj !== 0) {
+          hadLearnBias = true;
+          adjusted += learnAdj;
+        }
+      }
       adjusted += (rng() - 0.5) * cfg.noiseAmp;
       cand.lastScore = adjusted;
 
       if (adjusted > iterBestScore) {
         iterBestScore = adjusted;
         iterBestRawScore = rawVal;
-        iterBestHadRep = hadRep;
+        iterBestHadRep = hadRep || hadLearnBias;
         iterBestAction = cand.action;
         iterBestCode = cand.code;
       }
@@ -1486,7 +1615,7 @@ function runIterativeSearch(
     bestAction = iterBestAction;
     stats.depthReached = depth;
     if (cfg.useTT && Number.isFinite(iterBestRawScore)) {
-      // Store only the un-noised search score; degrade to TT_LOWER if repetition penalty or noisy pruning applied
+      // Store only the un-noised search score; degrade to TT_LOWER if repetition, learning, or noisy pruning applied
       const rootFlag = iterBestHadRep || anyNoisyPrune ? TT_LOWER : TT_EXACT;
       ttStore(sim.hLo, sim.hHi, depth, rootFlag, iterBestRawScore, 0, iterBestCode);
     }
@@ -1552,13 +1681,15 @@ export function chooseAIMoveWithStats(
       ? Math.max(5, options.timeBudgetMs)
       : undefined;
 
+  const learning = options?.learning ?? null;
+
   let chosen: GameAction | null = null;
   let stats: AISearchStats = emptyStats;
 
   switch (difficulty) {
     case 'easy': {
       const t0 = performance.now();
-      chosen = chooseEasyMove(state, aiPlayer, safeRng);
+      chosen = chooseEasyMove(state, aiPlayer, safeRng, learning);
       stats = {
         depthReached: 1,
         nodes: 1,
@@ -1569,7 +1700,13 @@ export function chooseAIMoveWithStats(
       break;
     }
     case 'medium': {
-      const res = chooseMediumMove(state, aiPlayer, safeRng, performance.now() + (userBudget ?? 25));
+      const res = chooseMediumMove(
+        state,
+        aiPlayer,
+        safeRng,
+        performance.now() + (userBudget ?? 25),
+        learning,
+      );
       chosen = res.action;
       stats = res.stats;
       break;
@@ -1595,8 +1732,10 @@ export function chooseAIMoveWithStats(
           useTT: true,
           useQuiescence: false,
           noiseAmp: 0.08,
+          learningWeightCap: 2.2,
         },
         safeRng,
+        learning,
       );
       chosen = res.action;
       stats = res.stats;
@@ -1619,8 +1758,10 @@ export function chooseAIMoveWithStats(
           useTT: true,
           useQuiescence: true,
           noiseAmp: 0.04,
+          learningWeightCap: 2.6,
         },
         safeRng,
+        learning,
       );
       chosen = res.action;
       stats = res.stats;
@@ -1651,8 +1792,9 @@ export function chooseSafeAIMove(
   state: GameState,
   difficulty: AIDifficulty,
   rng: () => number = Math.random,
+  learning?: HumanStrategyInsights | null,
 ): GameAction | null {
-  return chooseAIMoveWithStats(state, difficulty, rng).action;
+  return chooseAIMoveWithStats(state, difficulty, rng, learning ? { learning } : undefined).action;
 }
 
 /**
@@ -1662,8 +1804,9 @@ export function chooseAIMove(
   state: GameState,
   difficulty: AIDifficulty,
   rng: () => number = Math.random,
+  learning?: HumanStrategyInsights | null,
 ): GameAction {
-  const action = chooseSafeAIMove(state, difficulty, rng);
+  const action = chooseSafeAIMove(state, difficulty, rng, learning);
   if (action) return action;
   throw new Error('No legal moves available for AI');
 }

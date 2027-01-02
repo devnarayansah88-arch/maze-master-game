@@ -68,22 +68,34 @@
   <body>
     <main>
       <h1>Privacy Policy — MAZE MASTER</h1>
-      <div class="meta">Last updated: December 31, 2026</div>
+      <div class="meta">Last updated: January 1, 2027</div>
 
       <h2>1. Overview</h2>
-      <p>MAZE MASTER ("the Game") is a 3D strategy board game developed as an independent app. This Privacy Policy explains accurately what data stays on your device, what data may be processed by third-party advertising and consent SDKs on Android, and what privacy choices you have.</p>
+      <p>MAZE MASTER ("the Game") is a 3D strategy board game developed as an independent app. This Privacy Policy explains accurately what data stays on your device, how the offline AI learning feature works on your device, what data may be processed by third-party advertising and consent SDKs on Android, and what privacy choices you have.</p>
       <p>MAZE MASTER does not operate its own user-account server, cloud save database, or custom analytics backend.</p>
 
       <h2>2. Local Game Data Stored on Your Device</h2>
-      <p>To save your preferences and progress offline, MAZE MASTER stores the following data strictly in local device storage (<code>localStorage</code>):</p>
+      <p>To save your preferences, progress, and local AI learning patterns offline, MAZE MASTER stores the following data strictly in local device storage (<code>localStorage</code>):</p>
       <ul>
         <li><strong>Settings</strong> (<code>maze-master-settings-v1</code>): board theme, camera view preset, sound effects, background music, legal move highlight, and shortest path guide toggles.</li>
         <li><strong>Player Profile &amp; Progression</strong> (<code>maze-master-profile-v2</code>): optional player display name (up to 18 characters), chosen avatar, XP, level, coins, total matches (<code>totalMatches</code>), match win/loss statistics, tournament wins (<code>tournamentWins</code>), win streaks, walls placed count, achievements, daily challenge completions, and rewarded match IDs.</li>
         <li><strong>Match Replays</strong> (<code>maze-master-replays-v2</code>): saved local match move histories for replay playback.</li>
         <li><strong>Tournament State</strong> (<code>maze-master-tournament-v2</code>): active local or AI tournament progress and round results.</li>
+        <li><strong>AI Learning Data</strong> (<code>maze-master-ai-learning-v1</code>): bounded, device-only gameplay pattern summaries used by the offline AI difficulty modes (see Section 3 below).</li>
       </ul>
 
-      <h2>3. Advertising &amp; Consent SDK Data (Android App)</h2>
+      <h2>3. AI Learning Data and Gameplay Analysis</h2>
+      <p>MAZE MASTER’s four AI difficulty modes (Easy, Medium, Hard, and Expert) can analyze human gameplay patterns over multiple matches to improve future AI decisions on your device.</p>
+      <p>AI Learning Data is stored strictly locally on your device using local storage under the storage key <code>maze-master-ai-learning-v1</code> and is never uploaded to MAZE MASTER servers or cloud services.</p>
+      <ul>
+        <li><strong>Gameplay patterns recorded:</strong> pawn movement patterns, wall placement patterns, tactical decisions (including threat creation, missed wins, or repeated moves), zero-wall endgame tendencies, and match outcomes in AI-controlled modes. Local 2 Player moves and AI-generated moves are not recorded as human learning data.</li>
+        <li><strong>No personal identifiers:</strong> the learning module does not store player names, email addresses, avatars, or other personal identifying details in learning records.</li>
+        <li><strong>Purpose limitation:</strong> AI Learning Data is used only to improve MAZE MASTER’s local AI strategy and opponent modeling.</li>
+        <li><strong>Bounded local storage:</strong> learning records have fixed capacity limits (up to 160 recent decision snapshots, 240 deduplication keys, fixed 8×8 wall heatmaps, and bounded strategy-outcome counts with gradual rolling decay) so local storage cannot grow without limit.</li>
+        <li><strong>Independent reset control:</strong> you can reset AI Learning Data at any time using <strong>Settings → AI Learning Data → Reset</strong>. Resetting AI Learning Data deletes only the learning records (<code>maze-master-ai-learning-v1</code>) and does not reset your player profile, achievements, coins, replays, tournament progress, or settings.</li>
+      </ul>
+
+      <h2>4. Advertising &amp; Consent SDK Data (Android App)</h2>
       <p>The Android version of MAZE MASTER integrates the Google Mobile Ads SDK (AdMob, via <code>@capacitor-community/admob</code>) and the Google User Messaging Platform (UMP) SDK to support voluntary rewarded video ads (for unlocking a Smart Hint) and occasional post-match interstitial ads.</p>
       <p>When the Android app requests consent information or ads, Google and its advertising partners may automatically collect and process data including:</p>
       <ul>
@@ -93,32 +105,34 @@
         <li>Diagnostics and performance information (such as SDK error codes and crash/latency diagnostics).</li>
       </ul>
 
-      <h2>4. Network Permissions &amp; Offline Play</h2>
-      <p>The Android app includes the <code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code> permissions merged by the AdMob plugin solely for consent checks and loading advertisements. The Google Mobile Ads SDK also merges the <code>com.google.android.gms.permission.AD_ID</code> permission, which may allow Google Mobile Ads SDK to access the Android Advertising ID for advertising-related purposes, subject to applicable consent and SDK configuration. Core maze gameplay, local multiplayer, AI matches, daily challenges, tournaments, replays, and settings work offline without requiring an internet connection.</p>
+      <h2>5. Network Permissions &amp; Offline Play</h2>
+      <p>The Android app includes the <code>INTERNET</code> and <code>ACCESS_NETWORK_STATE</code> permissions merged by the AdMob plugin solely for consent checks and loading advertisements. The Google Mobile Ads SDK also merges the <code>com.google.android.gms.permission.AD_ID</code> permission, which may allow Google Mobile Ads SDK to access the Android Advertising ID for advertising-related purposes, subject to applicable consent and SDK configuration. Core maze gameplay, local multiplayer, AI matches, offline AI learning, daily challenges, tournaments, replays, and settings work offline without requiring an internet connection.</p>
 
-      <h2>5. Player Feedback Emails</h2>
+      <h2>6. Player Feedback Emails</h2>
       <p>If you tap "Send Feedback" in Settings, the app opens your own email client with an editable draft addressed to <a href="mailto:devnarayansah88@gmail.com">devnarayansah88@gmail.com</a>. It may pre-fill your optional display name and the game version. MAZE MASTER never sends feedback automatically or attaches hidden telemetry.</p>
 
-      <h2>6. Consent &amp; Your Privacy Choices</h2>
+      <h2>7. Consent &amp; Your Privacy Choices</h2>
       <p>In regions where consent is required (including the EEA, UK, and Switzerland), the Google UMP SDK may present a consent prompt before ad requests are made. When production ads are enabled, ad requests are blocked unless consent status allows them.</p>
       <ul>
         <li><strong>In-app Privacy Options:</strong> When required by the Google UMP SDK on Android, a "Privacy Options" button appears in Settings so you can review or update your advertising consent choices at any time.</li>
+        <li><strong>Reset AI Learning Data:</strong> You can clear learned AI gameplay patterns independently in <strong>Settings → AI Learning Data → Reset</strong> without affecting your profile, coins, achievements, replays, tournament progress, or settings.</li>
         <li><strong>Android Advertising ID:</strong> You can reset or delete your Advertising ID in your Android device Settings under Privacy / Ads.</li>
-        <li><strong>Local Data Deletion:</strong> You can remove all locally saved profile, settings, replay, and tournament data by clearing the app storage in Android Settings or uninstalling the app.</li>
+        <li><strong>Full Local Data Deletion:</strong> You can remove all locally saved profile, settings, replay, tournament, and AI learning data by clearing the app storage in Android Settings or uninstalling the app.</li>
       </ul>
 
-      <h2>7. Data Retention &amp; Third-Party Policies</h2>
-      <p>Local game data remains on your device until you clear app storage or uninstall MAZE MASTER. Any data collected or processed by Google Mobile Ads / UMP is handled and retained under Google’s own privacy policies and terms:</p>
+      <h2>8. Data Retention, Deletion &amp; Third-Party Policies</h2>
+      <p>Local game data and AI Learning Data remain strictly on your device until you reset AI Learning Data (Settings → AI Learning Data → Reset), clear app/browser local storage, or uninstall MAZE MASTER. Because MAZE MASTER does not upload AI Learning Data to any MAZE MASTER server, there is no server-side learning data stored or requiring server-side deletion.</p>
+      <p>Any data collected or processed by Google Mobile Ads / UMP is handled and retained under Google’s own privacy policies and terms:</p>
       <ul>
         <li><a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a></li>
         <li><a href="https://policies.google.com/technologies/ads" target="_blank" rel="noopener noreferrer">Google Advertising Technologies</a></li>
       </ul>
 
-      <h2>8. Children’s Privacy</h2>
+      <h2>9. Children’s Privacy</h2>
       <p>MAZE MASTER is not directed to children under 13 (or the applicable age of digital consent in your jurisdiction) for personalized advertising. If you believe a child has provided personal information through feedback email, please contact us to request deletion.</p>
 
-      <h2>9. Changes &amp; Contact</h2>
-      <p>This policy may be updated when app features or SDKs change. The latest update date is December 31, 2026.</p>
+      <h2>10. Changes &amp; Contact</h2>
+      <p>This Privacy Policy may be updated when app features or SDKs change. The latest Privacy Policy update date is January 1, 2027.</p>
       <p>For privacy questions or requests, contact: <a href="mailto:devnarayansah88@gmail.com">devnarayansah88@gmail.com</a>.</p>
 
       <div class="nav">

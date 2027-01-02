@@ -32,8 +32,9 @@ import {
 import { ACHIEVEMENTS, getLevelInfo } from '../game/progression';
 import { FEEDBACK_EMAIL, buildFeedbackMailto } from '../game/feedback';
 import {
-  LEGAL_LAST_UPDATED,
+  PRIVACY_POLICY_LAST_UPDATED,
   PRIVACY_POLICY_SECTIONS,
+  TERMS_OF_SERVICE_LAST_UPDATED,
   TERMS_OF_SERVICE_SECTIONS,
   type LegalSection,
 } from '../game/legal';
@@ -494,7 +495,18 @@ export const SettingsScreen: React.FC<{
   playerName?: string;
   activeLegalDoc?: 'privacy' | 'terms' | null;
   onChangeLegalDoc?: (doc: 'privacy' | 'terms' | null) => void;
-}> = ({ settings, onChange, onClose, playerName, activeLegalDoc: controlledLegalDoc, onChangeLegalDoc }) => {
+  learningStats?: { moves: number; matches: number };
+  onResetLearning?: () => void;
+}> = ({
+  settings,
+  onChange,
+  onClose,
+  playerName,
+  activeLegalDoc: controlledLegalDoc,
+  onChangeLegalDoc,
+  learningStats,
+  onResetLearning,
+}) => {
   const [copiedEmail, setCopiedEmail] = React.useState(false);
   const [internalLegalDoc, setInternalLegalDoc] = React.useState<'privacy' | 'terms' | null>(null);
   const activeLegalDoc =
@@ -802,6 +814,27 @@ export const SettingsScreen: React.FC<{
               </div>
             )}
           </div>
+
+          {onResetLearning && (
+            <div className="border-t border-white/10 pt-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-[#e8dfd1]">AI Learning Data</div>
+                <div className="text-[11px] text-[#b4a796]">
+                  {learningStats && learningStats.moves > 0
+                    ? `${learningStats.moves} moves · ${learningStats.matches} matches (device only)`
+                    : 'No patterns recorded yet (device only)'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onResetLearning}
+                disabled={!learningStats || learningStats.moves === 0}
+                className="shrink-0 min-h-[38px] px-3 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 disabled:opacity-45 text-xs font-semibold text-[#f8f1e5] transition cursor-pointer"
+              >
+                Reset
+              </button>
+            </div>
+          )}
         </div>
 
         <button
@@ -816,6 +849,11 @@ export const SettingsScreen: React.FC<{
       {activeLegalDoc && (
         <LegalDocumentModal
           title={activeLegalDoc === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}
+          lastUpdated={
+            activeLegalDoc === 'privacy'
+              ? PRIVACY_POLICY_LAST_UPDATED
+              : TERMS_OF_SERVICE_LAST_UPDATED
+          }
           sections={
             activeLegalDoc === 'privacy' ? PRIVACY_POLICY_SECTIONS : TERMS_OF_SERVICE_SECTIONS
           }
@@ -828,9 +866,10 @@ export const SettingsScreen: React.FC<{
 
 const LegalDocumentModal: React.FC<{
   title: string;
+  lastUpdated: string;
   sections: LegalSection[];
   onClose: () => void;
-}> = ({ title, sections, onClose }) => {
+}> = ({ title, lastUpdated, sections, onClose }) => {
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center safe-overlay-sm bg-black/75"
@@ -853,8 +892,8 @@ const LegalDocumentModal: React.FC<{
             <ArrowLeft className="w-5 h-5" />
           </button>
         </div>
-        <div className="text-[11px] text-[#d4a652] mb-3 shrink-0">
-          Last updated: {LEGAL_LAST_UPDATED}
+        <div className="text-[11px] text-[#d4a652] mb-3 shrink-0" data-testid="legal-last-updated">
+          Last updated: {lastUpdated}
         </div>
 
         <div className="panel-scroll overflow-y-auto pr-1.5 flex flex-col gap-4 text-xs sm:text-sm text-[#dfd4c5] leading-relaxed">
