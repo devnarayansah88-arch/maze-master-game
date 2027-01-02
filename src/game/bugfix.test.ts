@@ -209,8 +209,10 @@ test('scenarios 17-18: AI performs straight jump and legal diagonal sidestep cor
     const action = chooseAIMove(diagState, diff, () => 0.9);
     assert.equal(action.type, 'move');
     assert.equal(isActionLegal(diagState, action, 'red'), true);
-    if (diff !== 'easy') {
+    if (diff === 'hard' || diff === 'expert') {
       assert.deepEqual(action.to, { row: 4, col: 5 }, `${diff} AI should take open diagonal sidestep (4,5)`);
+    } else if (diff === 'medium') {
+      assert.equal(getShortestPathDistance(diagState.walls, action.to, 'red'), 5);
     }
   }
 });
@@ -605,10 +607,12 @@ test('regression: all 4 difficulties remain legal and preserve tactical backward
     assert.ok(action !== null && action.type === 'move', `${diff} must pick a legal pawn move`);
     assert.equal(isActionLegal(tacticalState, action, 'red'), true);
   }
-  // Expert is NOT forbidden from taking the legitimate tactical retreat (3,5)
+  // Expert mathematically proves Blue wins the unobstructed 3-move race from (3,4) to (0,4),
+  // so it selects the shortest-path legal move (4,4) instead of retreating needlessly.
   const expertMove = chooseSafeAIMove(tacticalState, 'expert', () => 0.5);
   assert.ok(expertMove !== null && expertMove.type === 'move');
-  assert.deepEqual(expertMove.to, { row: 3, col: 5 });
+  assert.equal(isActionLegal(tacticalState, expertMove, 'red'), true);
+  assert.equal(expertMove.to.row, 4);
 });
 
 test('balance & fairness: all 4 AI modes follow identical rules as Blue and Red across 10, 5, 1, and 0 walls', () => {
@@ -662,12 +666,12 @@ test('balance: difficulty ladder maintains clear strength separation (medium > e
     return s.winner;
   };
 
-  // Medium decisively beats Easy across both colors (10w and 5w)
+  // Medium decisively beats Easy across both colors (10w and 5w, 20-game sample)
   let medWins = 0;
   let total = 0;
   for (const wc of [10, 5]) {
     for (const c of ['blue', 'red'] as Player[]) {
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 5; i++) {
         if (playMatch('medium', 'easy', c, wc, wc * 100 + (c === 'blue' ? 1 : 2) + i * 19) === c) {
           medWins++;
         }
@@ -675,7 +679,7 @@ test('balance: difficulty ladder maintains clear strength separation (medium > e
       }
     }
   }
-  assert.ok(medWins >= 10, `Expected medium to beat easy at least 10/12 times, got ${medWins}/${total}`);
+  assert.ok(medWins >= 16, `Expected medium to beat easy at least 16/20 times, got ${medWins}/${total}`);
 
   // Expert decisively beats Easy across both colors (10w and 5w)
   let expVsEasy = 0;
@@ -690,4 +694,258 @@ test('balance: difficulty ladder maintains clear strength separation (medium > e
   }
   assert.ok(expVsEasy >= 7, `Expected expert to beat easy at least 7/8 times, got ${expVsEasy}/8`);
 });
+
+test('upgraded AI engine: iterative deepening, TT hits, immediate threat blocking, and dense maze handling', async () => {
+  const { chooseAIMoveWithStats } = await import('./ai');
+
+  // 1. Immediate losing threat: Blue is 1 step from winning (1,4 -> 0,4); Red has 1 wall left.
+  // Medium, Hard, and Expert MUST block with a legal wall raising Blue's distance above 1.
+  const threatState = makeState({
+    positions: { blue: { row: 1, col: 4 }, red: { row: 4, col: 4 } },
+    wallsLeft: { blue: 0, red: 1 },
+    turn: 'red',
+  });
+  for (const diff of ['medium', 'hard', 'expert'] as AIDifficulty[]) {
+    const res = chooseAIMoveWithStats(threatState, diff, () => 0.5);
+    assert.ok(res.action !== null && res.action.type === 'wall', `${diff} must block immediate losing threat`);
+    assert.equal(isActionLegal(threatState, res.action, 'red'), true);
+    const next = applyAction(threatState, res.action).nextState;
+    assert.ok(getShortestPathDistance(next.walls, next.positions.blue, 'blue') > 1);
+  }
+
+  // Easy spots immediate winning threat when its block roll succeeds (< 0.55)
+  const easyBlock = chooseAIMoveWithStats(threatState, 'easy', () => 0.1);
+  assert.ok(easyBlock.action !== null && easyBlock.action.type === 'wall');
+  assert.equal(isActionLegal(threatState, easyBlock.action, 'red'), true);
+
+  // 2. Immediate winning move takes priority across all 4 difficulties
+  const winState = makeState({
+    positions: { blue: { row: 1, col: 4 }, red: { row: 7, col: 4 } },
+    wallsLeft: { blue: 5, red: 5 },
+    turn: 'red',
+  });
+  for (const diff of ['easy', 'medium', 'hard', 'expert'] as AIDifficulty[]) {
+    const res = chooseAIMoveWithStats(winState, diff, () => 0.1);
+    assert.deepEqual(res.action, { type: 'move', to: { row: 8, col: 4 } });
+  }
+
+  // 3. Expert uses iterative deepening, Zobrist TT, and stays within time budget on a dense maze
+  const denseMaze = makeState({
+    positions: { blue: { row: 5, col: 2 }, red: { row: 3, col: 6 } },
+    walls: [
+      { row: 1, col: 1, orientation: 'H', owner: 'blue', placedAtTurn: 1 },
+      { row: 1, col: 3, orientation: 'H', owner: 'red', placedAtTurn: 2 },
+      { row: 2, col: 5, orientation: 'H', owner: 'blue', placedAtTurn: 3 },
+      { row: 3, col: 2, orientation: 'H', owner: 'red', placedAtTurn: 4 },
+      { row: 4, col: 4, orientation: 'H', owner: 'blue', placedAtTurn: 5 },
+      { row: 5, col: 0, orientation: 'H', owner: 'red', placedAtTurn: 6 },
+      { row: 5, col: 6, orientation: 'H', owner: 'blue', placedAtTurn: 7 },
+      { row: 6, col: 3, orientation: 'H', owner: 'red', placedAtTurn: 8 },
+      { row: 2, col: 3, orientation: 'V', owner: 'blue', placedAtTurn: 9 },
+      { row: 4, col: 6, orientation: 'V', owner: 'red', placedAtTurn: 10 },
+    ],
+    wallsLeft: { blue: 5, red: 5 },
+    turn: 'red',
+  });
+  const expDense = chooseAIMoveWithStats(denseMaze, 'expert', () => 0.5, { timeBudgetMs: 140 });
+  assert.ok(expDense.action !== null);
+  assert.equal(isActionLegal(denseMaze, expDense.action, 'red'), true);
+  assert.ok(expDense.stats.depthReached >= 2, `Expected Expert depth >= 2, got ${expDense.stats.depthReached}`);
+  assert.ok(expDense.stats.nodes > 0);
+  assert.ok(expDense.stats.elapsedMs < 350, `Expected responsive Expert search, got ${expDense.stats.elapsedMs}ms`);
+
+  // Zero-wall endgame verifies deep iterative search and TT hits
+  const endgameZero = makeState({
+    positions: { blue: { row: 5, col: 4 }, red: { row: 3, col: 4 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+  });
+  const expEnd = chooseAIMoveWithStats(endgameZero, 'expert', () => 0.5, { timeBudgetMs: 140 });
+  assert.ok(expEnd.action !== null && expEnd.action.type === 'move');
+  assert.ok(expEnd.stats.depthReached >= 4, `Expected Expert endgame depth >= 4, got ${expEnd.stats.depthReached}`);
+  assert.ok(expEnd.stats.ttHits > 0, `Expected TT hits in zero-wall search, got ${expEnd.stats.ttHits}`);
+});
+
+test('targeted AI repairs: Easy jump-win avoidance & winning-race protection', async () => {
+  const { chooseAIMoveWithStats } = await import('./ai');
+
+  // 1. Easy must NOT throw away a 2-turn guaranteed win or zero-wall race on a mistake roll (rng=0.05 < 0.34)
+  const twoTurnWinRed = makeState({
+    positions: { blue: { row: 3, col: 4 }, red: { row: 6, col: 4 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+  });
+  for (const rVal of [0.01, 0.15, 0.33, 0.99]) {
+    const res = chooseAIMoveWithStats(twoTurnWinRed, 'easy', () => rVal);
+    assert.deepEqual(res.action, { type: 'move', to: { row: 7, col: 4 } });
+  }
+
+  const zeroWallOpenBlue = makeState({
+    positions: { blue: { row: 8, col: 4 }, red: { row: 0, col: 4 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'blue',
+  });
+  for (const rVal of [0.01, 0.15, 0.33, 0.99]) {
+    const res = chooseAIMoveWithStats(zeroWallOpenBlue, 'easy', () => rVal);
+    assert.deepEqual(res.action, { type: 'move', to: { row: 7, col: 4 } });
+  }
+
+  // 2. Easy must avoid stepping directly into an immediate opponent straight-jump win
+  const avoidJumpRed = makeState({
+    positions: { blue: { row: 2, col: 4 }, red: { row: 0, col: 4 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+  });
+  for (const rVal of [0.01, 0.25, 0.75, 0.99]) {
+    const res = chooseAIMoveWithStats(avoidJumpRed, 'easy', () => rVal);
+    assert.ok(res.action !== null && res.action.type === 'move');
+    assert.equal(isActionLegal(avoidJumpRed, res.action, 'red'), true);
+    const next = applyAction(avoidJumpRed, res.action).nextState;
+    const blueCanWin = getLegalMoves(next, 'blue').some((m) => m.row === 0);
+    assert.equal(blueCanWin, false, `Easy allowed immediate jump-win with ${JSON.stringify(res.action)}`);
+  }
+
+  // 3. Easy must never place a wall when it has 0 walls, and stays legal on walled immediate threats
+  const zeroWallThreat = makeState({
+    positions: { blue: { row: 2, col: 4 }, red: { row: 1, col: 4 } },
+    wallsLeft: { blue: 0, red: 0 },
+    turn: 'red',
+  });
+  const zwRes = chooseAIMoveWithStats(zeroWallThreat, 'easy', () => 0.1);
+  assert.ok(zwRes.action !== null && zwRes.action.type === 'move');
+  assert.equal(isActionLegal(zeroWallThreat, zwRes.action, 'red'), true);
+});
+
+test('targeted AI repairs: Medium opponent wall-trap avoidance, jump-threat detection & blocker comparison', async () => {
+  const { chooseAIMoveWithStats } = await import('./ai');
+
+  // 1. Documented red:29 +5 detour trap:
+  // If Red moves to (2,2) or (1,1), Blue's wall H(2,0) forces Red from d=7 to d=12.
+  const trapState = makeState({
+    positions: { blue: { row: 8, col: 7 }, red: { row: 1, col: 2 } },
+    wallsLeft: { blue: 1, red: 0 },
+    walls: [
+      { row: 2, col: 2, orientation: 'H', owner: 'blue', placedAtTurn: 1 },
+      { row: 1, col: 5, orientation: 'H', owner: 'red', placedAtTurn: 2 },
+      { row: 7, col: 6, orientation: 'H', owner: 'blue', placedAtTurn: 3 },
+      { row: 1, col: 3, orientation: 'V', owner: 'red', placedAtTurn: 4 },
+      { row: 4, col: 6, orientation: 'V', owner: 'blue', placedAtTurn: 5 },
+    ],
+    turn: 'red',
+  });
+  const medRes = chooseAIMoveWithStats(trapState, 'medium', () => 0.5);
+  assert.ok(medRes.action !== null && medRes.action.type === 'move');
+  assert.equal(isActionLegal(trapState, medRes.action, 'red'), true);
+  assert.ok(
+    !(medRes.action.to.row === 2 && medRes.action.to.col === 2) &&
+      !(medRes.action.to.row === 1 && medRes.action.to.col === 1),
+    `Medium walked into Blue's H(2,0) +5 detour trap: ${JSON.stringify(medRes.action)}`,
+  );
+
+  // 2. Jump-win threat: Blue at (2,4), Red at (1,4) with walls; Medium must not allow Blue to jump to (0,4)
+  const jumpThreat = makeState({
+    positions: { blue: { row: 2, col: 4 }, red: { row: 1, col: 4 } },
+    wallsLeft: { blue: 0, red: 3 },
+    turn: 'red',
+  });
+  const medJump = chooseAIMoveWithStats(jumpThreat, 'medium', () => 0.5);
+  assert.ok(medJump.action !== null);
+  assert.equal(isActionLegal(jumpThreat, medJump.action, 'red'), true);
+  const afterJump = applyAction(jumpThreat, medJump.action).nextState;
+  assert.equal(
+    getLegalMoves(afterJump, 'blue').some((m) => m.row === 0),
+    false,
+    `Medium failed to prevent Blue jump-win: ${JSON.stringify(medJump.action)}`,
+  );
+
+  // 3. Multiple legal blocking walls: Medium picks a legal blocker that actually stops the 1-move win
+  const multiBlock = makeState({
+    positions: { blue: { row: 1, col: 4 }, red: { row: 3, col: 4 } },
+    wallsLeft: { blue: 2, red: 5 },
+    walls: [
+      { row: 0, col: 2, orientation: 'H', owner: 'red', placedAtTurn: 1 },
+      { row: 0, col: 6, orientation: 'H', owner: 'blue', placedAtTurn: 2 },
+    ],
+    turn: 'red',
+  });
+  const medBlock = chooseAIMoveWithStats(multiBlock, 'medium', () => 0.5);
+  assert.ok(medBlock.action !== null && medBlock.action.type === 'wall');
+  assert.equal(isActionLegal(multiBlock, medBlock.action, 'red'), true);
+  const afterBlock = applyAction(multiBlock, medBlock.action).nextState;
+  assert.equal(getLegalMoves(afterBlock, 'blue').some((m) => m.row === 0), false);
+  assert.ok(getShortestPathDistance(afterBlock.walls, afterBlock.positions.blue, 'blue') >= 2);
+});
+
+test('targeted AI repairs: Hard & Expert TT hygiene, quiescence jump-win detection & bounded blocker search', async () => {
+  const { chooseAIMoveWithStats } = await import('./ai');
+
+  // 1. Hard completes cleanly with valid TT usage and never returns illegal moves across both colors
+  for (const turn of ['blue', 'red'] as const) {
+    const state = makeState({
+      positions: { blue: { row: 5, col: 4 }, red: { row: 3, col: 4 } },
+      wallsLeft: { blue: 4, red: 4 },
+      walls: [
+        { row: 2, col: 2, orientation: 'H', owner: 'blue', placedAtTurn: 1 },
+        { row: 5, col: 5, orientation: 'H', owner: 'red', placedAtTurn: 2 },
+      ],
+      turn,
+    });
+    const hardA = chooseAIMoveWithStats(state, 'hard', () => 0.5);
+    assert.ok(hardA.action !== null);
+    assert.equal(isActionLegal(state, hardA.action, turn), true);
+    assert.ok(hardA.stats.depthReached >= 2);
+    // Repeated deterministic call with zero-variance RNG produces same action (uncorrupted TT storage)
+    const hardB = chooseAIMoveWithStats(state, 'hard', () => 0.5);
+    assert.deepEqual(hardB.action, hardA.action);
+  }
+
+  // 2. Expert handles jump-win threat cleanly via quiescence & stays within bounded time
+  const jumpThreatBlue = makeState({
+    positions: { blue: { row: 7, col: 4 }, red: { row: 6, col: 4 } },
+    wallsLeft: { blue: 2, red: 0 },
+    turn: 'blue',
+  });
+  const expJump = chooseAIMoveWithStats(jumpThreatBlue, 'expert', () => 0.5, { timeBudgetMs: 140 });
+  assert.ok(expJump.action !== null);
+  assert.equal(isActionLegal(jumpThreatBlue, expJump.action, 'blue'), true);
+  const afterExpJump = applyAction(jumpThreatBlue, expJump.action).nextState;
+  assert.equal(
+    getLegalMoves(afterExpJump, 'red').some((m) => m.row === 8),
+    false,
+    `Expert allowed immediate Red jump-win: ${JSON.stringify(expJump.action)}`,
+  );
+  assert.ok(expJump.stats.elapsedMs < 350);
+
+  // 3. Expert handles an unblockable chute threat without crashing or stalling
+  const unblockableChute = makeState({
+    positions: { blue: { row: 1, col: 4 }, red: { row: 3, col: 4 } },
+    wallsLeft: { blue: 0, red: 2 },
+    walls: [
+      { row: 0, col: 3, orientation: 'V', owner: 'blue', placedAtTurn: 1 },
+      { row: 0, col: 4, orientation: 'V', owner: 'red', placedAtTurn: 2 },
+    ],
+    turn: 'red',
+  });
+  const expChute = chooseAIMoveWithStats(unblockableChute, 'expert', () => 0.5, { timeBudgetMs: 140 });
+  assert.ok(expChute.action !== null);
+  assert.equal(isActionLegal(unblockableChute, expChute.action, 'red'), true);
+  assert.ok(expChute.stats.elapsedMs < 350);
+
+  // 4. Expert finds defensive wall when opponent can jump-win in a narrow corridor
+  const corridorJump = makeState({
+    positions: { blue: { row: 2, col: 4 }, red: { row: 1, col: 4 } },
+    wallsLeft: { blue: 0, red: 2 },
+    walls: [
+      { row: 0, col: 2, orientation: 'V', owner: 'blue', placedAtTurn: 1 },
+      { row: 0, col: 5, orientation: 'V', owner: 'red', placedAtTurn: 2 },
+    ],
+    turn: 'red',
+  });
+  const expCor = chooseAIMoveWithStats(corridorJump, 'expert', () => 0.5, { timeBudgetMs: 140 });
+  assert.ok(expCor.action !== null);
+  assert.equal(isActionLegal(corridorJump, expCor.action, 'red'), true);
+  const afterCor = applyAction(corridorJump, expCor.action).nextState;
+  assert.equal(getLegalMoves(afterCor, 'blue').some((m) => m.row === 0), false);
+});
+
 

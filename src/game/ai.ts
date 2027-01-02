@@ -26,6 +26,8 @@ interface SimState {
   positions: Record<Player, Coord>;
   wallsLeft: Record<Player, number>;
   turn: Player;
+  hLo: number;
+  hHi: number;
 }
 
 interface CandidateWall {
@@ -33,9 +35,294 @@ interface CandidateWall {
   col: number;
   orientation: Orientation;
   impactScore: number;
+  oppGain: number;
+  netGain: number;
+}
+
+export interface AISearchStats {
+  depthReached: number;
+  nodes: number;
+  ttHits: number;
+  qNodes: number;
+  elapsedMs: number;
+}
+
+export interface AIDecisionResult {
+  action: GameAction | null;
+  stats: AISearchStats;
+}
+
+export interface AISearchOptions {
+  timeBudgetMs?: number;
 }
 
 const INF = 100000;
+const TT_MATE_THRESHOLD = INF - 12000;
+const PLY_MATE_STEP = 200;
+
+// Transposition table constants (bounded fixed-size open-addressing arrays for mobile memory safety)
+const TT_BITS = 15; // 32,768 slots (~1 MB total typed arrays, zero GC churn)
+const TT_SIZE = 1 << TT_BITS;
+const TT_MASK = TT_SIZE - 1;
+const TT_EXACT = 1;
+const TT_LOWER = 2;
+const TT_UPPER = 3;
+
+// Fixed-size TT storage reused across searches (generation-stamped so clearing is O(1))
+const ttGen = new Uint16Array(TT_SIZE);
+const ttKeyLo = new Int32Array(TT_SIZE);
+const ttKeyHi = new Int32Array(TT_SIZE);
+const ttDepth = new Int8Array(TT_SIZE);
+const ttFlag = new Uint8Array(TT_SIZE);
+const ttScore = new Float64Array(TT_SIZE);
+const ttBestCode = new Int32Array(TT_SIZE);
+let currentTTGen = 1;
+
+function nextTTGeneration(): void {
+  currentTTGen = (currentTTGen + 1) & 0xffff;
+  if (currentTTGen === 0) {
+    ttGen.fill(0);
+    currentTTGen = 1;
+  }
+}
+
+// Compact action encoding for TT best-move hints & killer moves (always > 0; 0 = empty)
+// Pawn move: 1 + (to.row * 9 + to.col)              -> 1..81
+// Wall move: 100 + (row * 8 + col) * 2 + (H?0:1)    -> 100..227
+function encodeMove(to: Coord): number {
+  return 1 + to.row * 9 + to.col;
+}
+
+function encodeWall(row: number, col: number, orientation: Orientation): number {
+  return 100 + (row * WALL_GRID_SIZE + col) * 2 + (orientation === 'H' ? 0 : 1);
+}
+
+// Deterministic Zobrist hashing tables (2 x 32-bit for negligible collision probability)
+const Z_BOARD_CELLS = (WALL_GRID_SIZE + 1) * (WALL_GRID_SIZE + 1); // 81
+const Z_WALL_SLOTS = WALL_GRID_SIZE * WALL_GRID_SIZE; // 64
+const Z_MAX_WALLS = 11; // 0..10
+
+function createZobristGenerator(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    // xorshift32
+    s ^= s << 13;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    return s | 0;
+  };
+}
+
+const zGen = createZobristGenerator(0x517cc1b7);
+const zPawnLo = [new Int32Array(Z_BOARD_CELLS), new Int32Array(Z_BOARD_CELLS)];
+const zPawnHi = [new Int32Array(Z_BOARD_CELLS), new Int32Array(Z_BOARD_CELLS)];
+const zWallHLo = new Int32Array(Z_WALL_SLOTS);
+const zWallHHi = new Int32Array(Z_WALL_SLOTS);
+const zWallVLo = new Int32Array(Z_WALL_SLOTS);
+const zWallVHi = new Int32Array(Z_WALL_SLOTS);
+const zWallsLeftLo = [new Int32Array(Z_MAX_WALLS), new Int32Array(Z_MAX_WALLS)];
+const zWallsLeftHi = [new Int32Array(Z_MAX_WALLS), new Int32Array(Z_MAX_WALLS)];
+const zTurnLo = zGen();
+const zTurnHi = zGen();
+
+for (let p = 0; p < 2; p++) {
+  for (let i = 0; i < Z_BOARD_CELLS; i++) {
+    zPawnLo[p][i] = zGen();
+    zPawnHi[p][i] = zGen();
+  }
+  for (let w = 0; w < Z_MAX_WALLS; w++) {
+    zWallsLeftLo[p][w] = zGen();
+    zWallsLeftHi[p][w] = zGen();
+  }
+}
+for (let i = 0; i < Z_WALL_SLOTS; i++) {
+  zWallHLo[i] = zGen();
+  zWallHHi[i] = zGen();
+  zWallVLo[i] = zGen();
+  zWallVHi[i] = zGen();
+}
+
+function playerIndex(p: Player): number {
+  return p === 'blue' ? 0 : 1;
+}
+
+function clampWallHashCount(count: number): number {
+  const n = Math.floor(count);
+  if (n <= 0) return 0;
+  if (n >= Z_MAX_WALLS - 1) return Z_MAX_WALLS - 1;
+  return n;
+}
+
+function computeInitialHash(sim: SimState): void {
+  let lo = 0;
+  let hi = 0;
+  const bIdx = sim.positions.blue.row * 9 + sim.positions.blue.col;
+  const rIdx = sim.positions.red.row * 9 + sim.positions.red.col;
+  lo ^= zPawnLo[0][bIdx] ^ zPawnLo[1][rIdx];
+  hi ^= zPawnHi[0][bIdx] ^ zPawnHi[1][rIdx];
+
+  const bW = clampWallHashCount(sim.wallsLeft.blue);
+  const rW = clampWallHashCount(sim.wallsLeft.red);
+  lo ^= zWallsLeftLo[0][bW] ^ zWallsLeftLo[1][rW];
+  hi ^= zWallsLeftHi[0][bW] ^ zWallsLeftHi[1][rW];
+
+  for (let i = 0; i < Z_WALL_SLOTS; i++) {
+    if (sim.grid.h[i]) {
+      lo ^= zWallHLo[i];
+      hi ^= zWallHHi[i];
+    }
+    if (sim.grid.v[i]) {
+      lo ^= zWallVLo[i];
+      hi ^= zWallVHi[i];
+    }
+  }
+
+  if (sim.turn === 'red') {
+    lo ^= zTurnLo;
+    hi ^= zTurnHi;
+  }
+  sim.hLo = lo;
+  sim.hHi = hi;
+}
+
+function createSimState(state: GameState, active: Player): SimState {
+  const sim: SimState = {
+    grid: buildWallGrid(state.walls),
+    positions: { blue: { ...state.positions.blue }, red: { ...state.positions.red } },
+    wallsLeft: {
+      blue: Math.max(0, Math.floor(state.wallsLeft.blue)),
+      red: Math.max(0, Math.floor(state.wallsLeft.red)),
+    },
+    turn: active,
+    hLo: 0,
+    hHi: 0,
+  };
+  computeInitialHash(sim);
+  return sim;
+}
+
+// Inline O(1) make/unmake helpers that keep Zobrist hashes synchronized
+function makePawnMove(sim: SimState, player: Player, to: Coord): Coord {
+  const prev = sim.positions[player];
+  const pi = playerIndex(player);
+  const oldIdx = prev.row * 9 + prev.col;
+  const newIdx = to.row * 9 + to.col;
+  sim.hLo ^= zPawnLo[pi][oldIdx] ^ zPawnLo[pi][newIdx] ^ zTurnLo;
+  sim.hHi ^= zPawnHi[pi][oldIdx] ^ zPawnHi[pi][newIdx] ^ zTurnHi;
+  sim.positions[player] = to;
+  sim.turn = otherPlayer(player);
+  return prev;
+}
+
+function unmakePawnMove(sim: SimState, player: Player, prev: Coord): void {
+  const cur = sim.positions[player];
+  const pi = playerIndex(player);
+  const oldIdx = cur.row * 9 + cur.col;
+  const newIdx = prev.row * 9 + prev.col;
+  sim.hLo ^= zPawnLo[pi][oldIdx] ^ zPawnLo[pi][newIdx] ^ zTurnLo;
+  sim.hHi ^= zPawnHi[pi][oldIdx] ^ zPawnHi[pi][newIdx] ^ zTurnHi;
+  sim.positions[player] = prev;
+  sim.turn = player;
+}
+
+function makeWallMove(sim: SimState, player: Player, row: number, col: number, orientation: Orientation): void {
+  const idx = row * WALL_GRID_SIZE + col;
+  const pi = playerIndex(player);
+  const oldW = clampWallHashCount(sim.wallsLeft[player]);
+  const newW = clampWallHashCount(sim.wallsLeft[player] - 1);
+  if (orientation === 'H') {
+    sim.grid.h[idx] = 1;
+    sim.hLo ^= zWallHLo[idx];
+    sim.hHi ^= zWallHHi[idx];
+  } else {
+    sim.grid.v[idx] = 1;
+    sim.hLo ^= zWallVLo[idx];
+    sim.hHi ^= zWallVHi[idx];
+  }
+  sim.hLo ^= zWallsLeftLo[pi][oldW] ^ zWallsLeftLo[pi][newW] ^ zTurnLo;
+  sim.hHi ^= zWallsLeftHi[pi][oldW] ^ zWallsLeftHi[pi][newW] ^ zTurnHi;
+  sim.wallsLeft[player]--;
+  sim.turn = otherPlayer(player);
+}
+
+function unmakeWallMove(sim: SimState, player: Player, row: number, col: number, orientation: Orientation): void {
+  const idx = row * WALL_GRID_SIZE + col;
+  const pi = playerIndex(player);
+  const curW = clampWallHashCount(sim.wallsLeft[player]);
+  const oldW = clampWallHashCount(sim.wallsLeft[player] + 1);
+  if (orientation === 'H') {
+    sim.grid.h[idx] = 0;
+    sim.hLo ^= zWallHLo[idx];
+    sim.hHi ^= zWallHHi[idx];
+  } else {
+    sim.grid.v[idx] = 0;
+    sim.hLo ^= zWallVLo[idx];
+    sim.hHi ^= zWallVHi[idx];
+  }
+  sim.hLo ^= zWallsLeftLo[pi][curW] ^ zWallsLeftLo[pi][oldW] ^ zTurnLo;
+  sim.hHi ^= zWallsLeftHi[pi][curW] ^ zWallsLeftHi[pi][oldW] ^ zTurnHi;
+  sim.wallsLeft[player]++;
+  sim.turn = player;
+}
+
+function ttStore(
+  hLo: number,
+  hHi: number,
+  depth: number,
+  flag: number,
+  score: number,
+  ply: number,
+  bestCode: number,
+): void {
+  const slot = hLo & TT_MASK;
+  // Always replace stale generation, or replace if deeper / exact
+  if (
+    ttGen[slot] !== currentTTGen ||
+    depth >= ttDepth[slot] ||
+    (flag === TT_EXACT && ttFlag[slot] !== TT_EXACT)
+  ) {
+    const sameKey = ttGen[slot] === currentTTGen && ttKeyLo[slot] === hLo && ttKeyHi[slot] === hHi;
+    let stored = score;
+    if (stored >= TT_MATE_THRESHOLD) stored += ply;
+    else if (stored <= -TT_MATE_THRESHOLD) stored -= ply;
+    ttGen[slot] = currentTTGen;
+    ttKeyLo[slot] = hLo;
+    ttKeyHi[slot] = hHi;
+    ttDepth[slot] = depth;
+    ttFlag[slot] = flag;
+    ttScore[slot] = stored;
+    if (bestCode > 0) {
+      ttBestCode[slot] = bestCode;
+    } else if (!sameKey) {
+      ttBestCode[slot] = 0;
+    }
+  }
+}
+
+interface TTProbeResult {
+  hit: boolean;
+  flag: number;
+  depth: number;
+  score: number;
+  bestCode: number;
+}
+
+function ttProbe(hLo: number, hHi: number, ply: number): TTProbeResult {
+  const slot = hLo & TT_MASK;
+  if (ttGen[slot] !== currentTTGen || ttKeyLo[slot] !== hLo || ttKeyHi[slot] !== hHi) {
+    return { hit: false, flag: 0, depth: -1, score: 0, bestCode: 0 };
+  }
+  let s = ttScore[slot];
+  if (s >= TT_MATE_THRESHOLD) s -= ply;
+  else if (s <= -TT_MATE_THRESHOLD) s += ply;
+  return {
+    hit: true,
+    flag: ttFlag[slot],
+    depth: ttDepth[slot],
+    score: s,
+    bestCode: ttBestCode[slot],
+  };
+}
 
 /**
  * Returns true only when the player has at least one whole wall available to place.
@@ -141,9 +428,10 @@ function repetitionPenalty(target: Coord, recent: Coord[]): number {
  */
 function generateCandidateWalls(
   sim: SimState,
-  perspective: Player,
   maxCandidates: number,
   allowSelfDefense: boolean,
+  ttBestCode: number = 0,
+  killerCode: number = 0,
 ): CandidateWall[] {
   const active = sim.turn;
   // Strictly disable wall placement candidates when active player has fewer than 1 wall left
@@ -188,14 +476,22 @@ function generateCandidateWalls(
     const distFromOpp =
       Math.abs(row - sim.positions[opp].row) + Math.abs(col - sim.positions[opp].col);
     const proximityBonus = distFromOpp <= 3 ? 0.35 : 0;
+    const code = 100 + key;
+    const orderBonus = code === ttBestCode ? 20 : code === killerCode ? 6 : 0;
+    const threatBonus = oppBaseDist <= 2 && oppGain >= 1 ? 1.5 : 0;
 
-    if (oppGain > 0 || (allowSelfDefense && netGain >= 0 && Math.abs(row - sim.positions[active].row) <= 2)) {
-      const weight = active === perspective ? 1 : 1;
+    if (
+      oppGain > 0 ||
+      code === ttBestCode ||
+      (allowSelfDefense && netGain >= 0 && Math.abs(row - sim.positions[active].row) <= 2)
+    ) {
       candidates.push({
         row,
         col,
         orientation,
-        impactScore: (netGain * 1.4 + oppGain * 0.4 + proximityBonus) * weight,
+        impactScore: netGain * 1.45 + oppGain * 0.4 + proximityBonus + threatBonus + orderBonus,
+        oppGain,
+        netGain,
       });
     }
   };
@@ -241,10 +537,85 @@ function generateCandidateWalls(
 }
 
 /**
- * Tie-breaker for terminal win/loss positions so the AI still prefers shorter
- * distance to its own goal and longer distance for the opponent.
- * Bounded to [-81, +81], strictly smaller than the ply margin (depth * 200)
- * and strictly larger than root tie-break noise (+/-0.025).
+ * Returns true when `player` has at least one legal pawn move that reaches their goal row
+ * immediately (covers orthogonal steps, straight jumps, and diagonal sidesteps).
+ */
+function hasImmediateWinningMove(sim: SimState, player: Player): boolean {
+  const opp = otherPlayer(player);
+  const goal = GOAL_ROW[player];
+  const legal = getLegalMovesFromGrid(sim.grid, sim.positions[player], sim.positions[opp]);
+  for (let i = 0; i < legal.length; i++) {
+    if (legal[i].row === goal) return true;
+  }
+  return false;
+}
+
+/**
+ * Returns true when placing wall `w` for `active` is legal and eliminates any immediate
+ * opponent winning move (orthogonal, straight jump, or diagonal sidestep).
+ */
+function doesWallStopImmediateWin(sim: SimState, active: Player, w: CandidateWall): boolean {
+  if (!validateWallPlacementInGrid(sim.grid, sim.positions, w.row, w.col, w.orientation).valid) {
+    return false;
+  }
+  const opp = otherPlayer(active);
+  makeWallMove(sim, active, w.row, w.col, w.orientation);
+  const stillWins = hasImmediateWinningMove(sim, opp);
+  unmakeWallMove(sim, active, w.row, w.col, w.orientation);
+  return !stillWins;
+}
+
+/**
+ * Generates emergency blocking walls when opponent can win on the very next move
+ * (including via straight jump or diagonal sidestep, not just wall-only BFS distance === 1).
+ * When `compareBest` is true, compares all valid blockers by net path gain instead of
+ * returning the first match.
+ */
+function findImmediateBlockWall(
+  sim: SimState,
+  active: Player,
+  compareBest: boolean = false,
+): CandidateWall | null {
+  if (!hasWallsAvailable(sim.wallsLeft[active])) return null;
+  const opp = otherPlayer(active);
+  const oppDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[opp], GOAL_ROW[opp]);
+  const oppCanWinNow = oppDist === 1 || hasImmediateWinningMove(sim, opp);
+  if (!oppCanWinNow) return null;
+
+  const myBaseDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[active], GOAL_ROW[active]);
+  const walls = generateCandidateWalls(sim, compareBest ? 12 : 8, true);
+
+  let bestWall: CandidateWall | null = null;
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < walls.length; i++) {
+    const w = walls[i];
+    if (!doesWallStopImmediateWin(sim, active, w)) continue;
+    if (!compareBest) {
+      return w;
+    }
+    // Score valid blockers by net distance swing, opponent delay, and own path safety
+    const idx = w.row * WALL_GRID_SIZE + w.col;
+    const arr = w.orientation === 'H' ? sim.grid.h : sim.grid.v;
+    arr[idx] = 1;
+    const newMyDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[active], GOAL_ROW[active]);
+    const newOppDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[opp], GOAL_ROW[opp]);
+    arr[idx] = 0;
+    if (newMyDist === -1 || newOppDist === -1) continue;
+    const oppDelay = newOppDist - oppDist;
+    const selfCost = newMyDist - myBaseDist;
+    const score = (oppDelay - selfCost) * 10 + oppDelay * 2 + w.impactScore * 0.25;
+    if (score > bestScore) {
+      bestScore = score;
+      bestWall = w;
+    }
+  }
+  return bestWall;
+}
+
+/**
+ * Tie-breaker for terminal win/loss positions from `perspective` player's POV.
+ * Bounded to [-81, +81], strictly smaller than PLY_MATE_STEP (200) and larger than root noise.
  */
 function terminalProgressTieBreak(sim: SimState, perspective: Player): number {
   const opp = otherPlayer(perspective);
@@ -256,9 +627,27 @@ function terminalProgressTieBreak(sim: SimState, perspective: Player): number {
 }
 
 /**
- * Evaluates position from `perspective` player's point of view (higher is better).
+ * Non-linear strategic wall economy value from one player's inventory.
+ * Zero walls always evaluates strictly to 0.
+ * Last 1–3 walls carry slightly higher marginal value when the opponent is still racing.
  */
-function evaluateSim(sim: SimState, perspective: Player): number {
+function evaluateWallInventory(wallsLeft: number, oppDist: number, advanced: boolean): number {
+  const w = Math.max(0, wallsLeft);
+  if (w === 0) return 0;
+  const basePerWall = 10.0 + Math.min(oppDist, 8) * 0.3;
+  if (!advanced) {
+    return w * basePerWall;
+  }
+  // Scarcity premium for retaining at least 1–2 tactical stopper walls against an active opponent
+  const scarcity = oppDist <= 6 ? Math.min(w, 2) * 1.15 : Math.min(w, 2) * 0.45;
+  return w * basePerWall + scarcity;
+}
+
+/**
+ * Static evaluation from `perspective` (the side to move in negamax).
+ * Higher score is better for `perspective`.
+ */
+function evaluateSim(sim: SimState, perspective: Player, advanced: boolean): number {
   const opp = otherPlayer(perspective);
 
   if (sim.positions[perspective].row === GOAL_ROW[perspective]) {
@@ -274,28 +663,54 @@ function evaluateSim(sim: SimState, perspective: Player): number {
   if (myDist === -1) return -INF + 100;
   if (oppDist === -1) return INF - 100;
 
-  // Distance difference is primary objective
-  let score = (oppDist - myDist) * 14;
-
-  // Tempo bonus: being the player to move is worth ~half a step
-  score += sim.turn === perspective ? 4.2 : -4.2;
-
-  // Wall inventory value (~0.71–0.89 steps per wall; properly evaluates 0-wall states as 0)
   const myWalls = Math.max(0, sim.wallsLeft[perspective]);
   const oppWalls = Math.max(0, sim.wallsLeft[opp]);
-  const myWallVal = myWalls * (10.0 + Math.min(oppDist, 8) * 0.3);
-  const oppWallVal = oppWalls * (10.0 + Math.min(myDist, 8) * 0.3);
-  score += myWallVal - oppWallVal;
 
-  // Subtle positional rewards: center control & mobility
+  // Primary objective: shortest-path race advantage
+  let score = (oppDist - myDist) * 14;
+
+  // Tempo bonus: being the player to move is worth ~half a step (more decisive in 0-wall endgames)
+  const bothEmpty = myWalls === 0 && oppWalls === 0;
+  if (sim.turn === perspective) {
+    score += bothEmpty ? 6.5 : 4.2;
+  } else {
+    score -= bothEmpty ? 6.5 : 4.2;
+  }
+
+  // Strategic wall economy (zero walls evaluates cleanly to 0)
+  score +=
+    evaluateWallInventory(myWalls, oppDist, advanced) -
+    evaluateWallInventory(oppWalls, myDist, advanced);
+
+  // Positional factors: center control, forward progress tie-breaker, & pawn mobility
   const centerBonus =
-    (4 - Math.abs(sim.positions[perspective].col - 4)) * 0.35 -
-    (4 - Math.abs(sim.positions[opp].col - 4)) * 0.35;
-  score += centerBonus;
+    (4 - Math.abs(sim.positions[perspective].col - 4)) * (advanced ? 0.45 : 0.35) -
+    (4 - Math.abs(sim.positions[opp].col - 4)) * (advanced ? 0.45 : 0.35);
+  const myRowProgress = WALL_GRID_SIZE - Math.abs(sim.positions[perspective].row - GOAL_ROW[perspective]);
+  const oppRowProgress = WALL_GRID_SIZE - Math.abs(sim.positions[opp].row - GOAL_ROW[opp]);
+  score += centerBonus + (myRowProgress - oppRowProgress) * 0.2;
 
   const myMobility = getLegalMovesFromGrid(sim.grid, sim.positions[perspective], sim.positions[opp]).length;
   const oppMobility = getLegalMovesFromGrid(sim.grid, sim.positions[opp], sim.positions[perspective]).length;
-  score += (myMobility - oppMobility) * 0.45;
+  score += (myMobility - oppMobility) * (advanced ? 0.55 : 0.45);
+
+  if (advanced) {
+    // Pocket/trap penalty: being squeezed to <=1–2 legal exits while the opponent holds walls
+    if (oppWalls > 0 && myMobility <= 2 && myDist > 2) {
+      score -= (3 - myMobility) * 2.2;
+    }
+    if (myWalls > 0 && oppMobility <= 2 && oppDist > 2) {
+      score += (3 - oppMobility) * 2.2;
+    }
+
+    // Endgame distance-compression reward when racing with no walls left
+    if (bothEmpty) {
+      const winnerEdge = myDist <= oppDist ? 1 : -1;
+      if (myDist <= 3 || oppDist <= 3) {
+        score += winnerEdge * 3.5;
+      }
+    }
+  }
 
   // Critical threat urgency
   if (oppDist <= 2 && myDist > oppDist) {
@@ -308,7 +723,13 @@ function evaluateSim(sim: SimState, perspective: Player): number {
   return score;
 }
 
-function getOrderedMoves(sim: SimState, player: Player, recentPositions?: Coord[]): Coord[] {
+function getOrderedMoves(
+  sim: SimState,
+  player: Player,
+  recentPositions?: Coord[],
+  ttBestCode: number = 0,
+  killerCode: number = 0,
+): Coord[] {
   const opp = otherPlayer(player);
   const moves = getLegalMovesFromGrid(sim.grid, sim.positions[player], sim.positions[opp]);
   const goal = GOAL_ROW[player];
@@ -317,125 +738,347 @@ function getOrderedMoves(sim: SimState, player: Player, recentPositions?: Coord[
       if (to.row === goal) {
         return { to, score: -INF };
       }
+      const code = encodeMove(to);
+      if (code === ttBestCode) {
+        return { to, score: -INF + 10 };
+      }
       const rawDist = getShortestPathDistanceInGrid(sim.grid, to, goal);
       // Treat unreachable (-1) as worst possible distance instead of sorting it first!
       const safeDist = rawDist === -1 ? INF : rawDist;
       const rep = recentPositions ? repetitionPenalty(to, recentPositions) * 0.4 : 0;
       const centerPref = Math.abs(to.col - 4) * 0.01;
-      return { to, score: safeDist + rep + centerPref };
+      const killerBonus = code === killerCode ? -0.6 : 0;
+      // Slight preference for straight jumps when distance ties are equal
+      const isJump =
+        Math.abs(to.row - sim.positions[player].row) + Math.abs(to.col - sim.positions[player].col) === 2
+          ? -0.05
+          : 0;
+      return { to, score: safeDist + rep + centerPref + killerBonus + isJump };
     })
     .sort((a, b) => a.score - b.score)
     .map((entry) => entry.to);
 }
 
-function alphabeta(
-  sim: SimState,
-  depth: number,
-  alpha: number,
-  beta: number,
-  maximizing: boolean,
-  perspective: Player,
-  maxWallsPerNode: number,
-): number {
-  const opp = otherPlayer(perspective);
-  if (sim.positions[perspective].row === GOAL_ROW[perspective]) {
-    return INF + depth * 200 + terminalProgressTieBreak(sim, perspective);
-  }
-  if (sim.positions[opp].row === GOAL_ROW[opp]) {
-    return -INF - depth * 200 + terminalProgressTieBreak(sim, perspective);
-  }
-  if (depth === 0) return evaluateSim(sim, perspective);
-
-  const active = sim.turn;
-  const moves = getOrderedMoves(sim, active);
-  const activeCanWall = hasWallsAvailable(sim.wallsLeft[active]);
-  const walls =
-    activeCanWall && maxWallsPerNode > 0
-      ? depth >= 2
-        ? generateCandidateWalls(sim, perspective, maxWallsPerNode, false)
-        : generateCandidateWalls(sim, perspective, Math.max(2, Math.floor(maxWallsPerNode / 2)), false)
-      : [];
-
-  // Safely evaluate position if no moves or walls exist at this node
-  if (moves.length === 0 && walls.length === 0) {
-    return evaluateSim(sim, perspective);
-  }
-
-  const prevPos = sim.positions[active];
-
-  if (maximizing) {
-    let best = -Infinity;
-    for (let i = 0; i < moves.length; i++) {
-      sim.positions[active] = moves[i];
-      sim.turn = otherPlayer(active);
-      const val = alphabeta(sim, depth - 1, alpha, beta, false, perspective, maxWallsPerNode);
-      sim.turn = active;
-      sim.positions[active] = prevPos;
-      if (val > best) best = val;
-      if (best > alpha) alpha = best;
-      if (beta <= alpha) return best;
-    }
-    if (activeCanWall) {
-      for (let i = 0; i < walls.length; i++) {
-        const w = walls[i];
-        if (w.impactScore <= 0.25) continue;
-        const idx = w.row * WALL_GRID_SIZE + w.col;
-        const arr = w.orientation === 'H' ? sim.grid.h : sim.grid.v;
-        arr[idx] = 1;
-        sim.wallsLeft[active]--;
-        sim.turn = otherPlayer(active);
-        const val = alphabeta(sim, depth - 1, alpha, beta, false, perspective, maxWallsPerNode);
-        sim.turn = active;
-        sim.wallsLeft[active]++;
-        arr[idx] = 0;
-        if (val > best) best = val;
-        if (best > alpha) alpha = best;
-        if (beta <= alpha) return best;
-      }
-    }
-    return Number.isFinite(best) ? best : evaluateSim(sim, perspective);
-  } else {
-    let best = Infinity;
-    for (let i = 0; i < moves.length; i++) {
-      sim.positions[active] = moves[i];
-      sim.turn = otherPlayer(active);
-      const val = alphabeta(sim, depth - 1, alpha, beta, true, perspective, maxWallsPerNode);
-      sim.turn = active;
-      sim.positions[active] = prevPos;
-      if (val < best) best = val;
-      if (best < beta) beta = best;
-      if (beta <= alpha) return best;
-    }
-    if (activeCanWall) {
-      for (let i = 0; i < walls.length; i++) {
-        const w = walls[i];
-        if (w.impactScore <= 0.25) continue;
-        const idx = w.row * WALL_GRID_SIZE + w.col;
-        const arr = w.orientation === 'H' ? sim.grid.h : sim.grid.v;
-        arr[idx] = 1;
-        sim.wallsLeft[active]--;
-        sim.turn = otherPlayer(active);
-        const val = alphabeta(sim, depth - 1, alpha, beta, true, perspective, maxWallsPerNode);
-        sim.turn = active;
-        sim.wallsLeft[active]++;
-        arr[idx] = 0;
-        if (val < best) best = val;
-        if (best < beta) beta = best;
-        if (beta <= alpha) return best;
-      }
-    }
-    return Number.isFinite(best) ? best : evaluateSim(sim, perspective);
-  }
+interface SearchContext {
+  deadlineMs: number;
+  aborted: boolean;
+  nodes: number;
+  ttHits: number;
+  qNodes: number;
+  maxWallsPerNode: number;
+  advancedEval: boolean;
+  usePVS: boolean;
+  useTT: boolean;
+  useQuiescence: boolean;
+  killers: Int32Array;
 }
 
-function chooseEasyMove(state: GameState, aiPlayer: Player, rng: () => number): GameAction | null {
-  const sim: SimState = {
-    grid: buildWallGrid(state.walls),
-    positions: { blue: { ...state.positions.blue }, red: { ...state.positions.red } },
-    wallsLeft: { ...state.wallsLeft },
-    turn: aiPlayer,
+function checkDeadline(ctx: SearchContext): boolean {
+  if (ctx.aborted) return true;
+  if ((ctx.nodes & 63) === 0 && performance.now() >= ctx.deadlineMs) {
+    ctx.aborted = true;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Lightweight tactical quiescence extension for forced endgame threats
+ * (when either player is <= 2 steps from winning and walls may block or a pawn race finishes).
+ * Strictly bounded to 1–2 plies of moves + urgent blocking walls to keep mobile latency low.
+ */
+function quiescence(
+  sim: SimState,
+  alpha: number,
+  beta: number,
+  ply: number,
+  qDepth: number,
+  ctx: SearchContext,
+): number {
+  ctx.nodes++;
+  ctx.qNodes++;
+  if (checkDeadline(ctx)) return 0;
+
+  const active = sim.turn;
+  const opp = otherPlayer(active);
+
+  if (sim.positions[active].row === GOAL_ROW[active]) {
+    return INF - ply * PLY_MATE_STEP + terminalProgressTieBreak(sim, active);
+  }
+  if (sim.positions[opp].row === GOAL_ROW[opp]) {
+    return -INF + ply * PLY_MATE_STEP + terminalProgressTieBreak(sim, active);
+  }
+
+  // Always detect an immediate winning move for side to move
+  const moves = getOrderedMoves(sim, active);
+  if (moves.length > 0 && moves[0].row === GOAL_ROW[active]) {
+    return INF - (ply + 1) * PLY_MATE_STEP + terminalProgressTieBreak(sim, active);
+  }
+
+  const oppDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[opp], GOAL_ROW[opp]);
+  const oppImmediateWin = oppDist === 1 || hasImmediateWinningMove(sim, opp);
+
+  // Forced threat: opponent wins on the very next move unless stopped by a wall or safe pawn move!
+  // NEVER stand pat here because the active player cannot pass their turn.
+  if (oppImmediateWin) {
+    const forcedLossScore = -INF + (ply + 1) * PLY_MATE_STEP + terminalProgressTieBreak(sim, active);
+    const activeCanWall = hasWallsAvailable(sim.wallsLeft[active]);
+    const isJumpThreat = oppDist !== 1;
+
+    // Collect up to 2 safe pawn escapes when threat comes from a jump/diagonal (stepping away removes it)
+    const safeEscapes: Coord[] = [];
+    if (isJumpThreat) {
+      for (let i = 0; i < moves.length && safeEscapes.length < 2; i++) {
+        const prev = makePawnMove(sim, active, moves[i]);
+        const stillWins = hasImmediateWinningMove(sim, opp);
+        unmakePawnMove(sim, active, prev);
+        if (!stillWins) safeEscapes.push(moves[i]);
+      }
+    }
+
+    if (qDepth <= 0) {
+      // Unresolved threat at quiescence depth limit: verify whether any legal defense actually exists
+      if (safeEscapes.length > 0) {
+        return evaluateSim(sim, active, ctx.advancedEval);
+      }
+      if (activeCanWall && findImmediateBlockWall(sim, active, false) !== null) {
+        // Defense exists but costs a wall — reflect conservative pressure instead of blind stand-pat
+        return evaluateSim(sim, active, ctx.advancedEval) - 10;
+      }
+      return forcedLossScore;
+    }
+
+    let best = forcedLossScore;
+
+    // Try safe pawn escapes first if a jump/diagonal threat can be stepped out of
+    for (let i = 0; i < safeEscapes.length; i++) {
+      const prev = makePawnMove(sim, active, safeEscapes[i]);
+      const val = -quiescence(sim, -beta, -alpha, ply + 1, qDepth - 1, ctx);
+      unmakePawnMove(sim, active, prev);
+      if (ctx.aborted) return 0;
+      if (val > best) best = val;
+      if (best >= beta) return beta;
+      if (best > alpha) alpha = best;
+    }
+
+    // Search up to 8 candidate blockers (evaluating up to 4 verified threat-stoppers recursively)
+    // so valid blockers ranked 4th–8th are not missed while keeping search bounded.
+    if (activeCanWall) {
+      const blocks = generateCandidateWalls(sim, 8, isJumpThreat);
+      let checkedBlockers = 0;
+      for (let i = 0; i < blocks.length && checkedBlockers < 4; i++) {
+        const w = blocks[i];
+        if (!doesWallStopImmediateWin(sim, active, w)) continue;
+        checkedBlockers++;
+        makeWallMove(sim, active, w.row, w.col, w.orientation);
+        const val = -quiescence(sim, -beta, -alpha, ply + 1, qDepth - 1, ctx);
+        unmakeWallMove(sim, active, w.row, w.col, w.orientation);
+        if (ctx.aborted) return 0;
+        if (val > best) best = val;
+        if (best >= beta) return beta;
+        if (best > alpha) alpha = best;
+      }
+    }
+    return best;
+  }
+
+  const standPat = evaluateSim(sim, active, ctx.advancedEval);
+  if (qDepth <= 0) return standPat;
+
+  const myDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[active], GOAL_ROW[active]);
+  // Extend only when a pawn is very close to the goal line
+  if (oppDist > 2 && myDist > 2) return standPat;
+
+  if (standPat >= beta) return beta;
+  if (standPat > alpha) alpha = standPat;
+
+  // Check top pawn advance when racing at the goal line
+  if (moves.length > 0 && (myDist <= 2 || oppDist <= 2)) {
+    const prev = makePawnMove(sim, active, moves[0]);
+    const val = -quiescence(sim, -beta, -alpha, ply + 1, qDepth - 1, ctx);
+    unmakePawnMove(sim, active, prev);
+    if (ctx.aborted) return 0;
+    if (val >= beta) return beta;
+    if (val > alpha) alpha = val;
+  }
+
+  return alpha;
+}
+
+/**
+ * Negamax Alpha-Beta with Principal Variation Search (PVS), Zobrist Transposition Table,
+ * killer-move ordering, and optional tactical quiescence extension.
+ */
+function negamax(
+  sim: SimState,
+  depth: number,
+  ply: number,
+  alpha: number,
+  beta: number,
+  ctx: SearchContext,
+): number {
+  ctx.nodes++;
+  if (checkDeadline(ctx)) return 0;
+
+  const active = sim.turn;
+  const opp = otherPlayer(active);
+
+  if (sim.positions[active].row === GOAL_ROW[active]) {
+    return INF - ply * PLY_MATE_STEP + terminalProgressTieBreak(sim, active);
+  }
+  if (sim.positions[opp].row === GOAL_ROW[opp]) {
+    return -INF + ply * PLY_MATE_STEP + terminalProgressTieBreak(sim, active);
+  }
+
+  if (depth <= 0) {
+    return ctx.useQuiescence
+      ? quiescence(sim, alpha, beta, ply, 1, ctx)
+      : evaluateSim(sim, active, ctx.advancedEval);
+  }
+
+  const origAlpha = alpha;
+  let ttBestCode = 0;
+  if (ctx.useTT) {
+    const probed = ttProbe(sim.hLo, sim.hHi, ply);
+    if (probed.hit) {
+      ttBestCode = probed.bestCode;
+      if (probed.depth >= depth) {
+        ctx.ttHits++;
+        if (probed.flag === TT_EXACT) return probed.score;
+        if (probed.flag === TT_LOWER && probed.score > alpha) alpha = probed.score;
+        else if (probed.flag === TT_UPPER && probed.score < beta) beta = probed.score;
+        if (alpha >= beta) return probed.score;
+      }
+    }
+  }
+
+  const killerCode = ply < ctx.killers.length ? ctx.killers[ply] : 0;
+  const moves = getOrderedMoves(sim, active, undefined, ttBestCode, killerCode);
+  const activeCanWall = hasWallsAvailable(sim.wallsLeft[active]);
+  const wallBudget =
+    activeCanWall && ctx.maxWallsPerNode > 0
+      ? depth >= 2
+        ? ctx.maxWallsPerNode
+        : Math.max(2, Math.floor(ctx.maxWallsPerNode / 2))
+      : 0;
+  const walls =
+    wallBudget > 0 ? generateCandidateWalls(sim, wallBudget, false, ttBestCode, killerCode) : [];
+
+  if (moves.length === 0 && walls.length === 0) {
+    return evaluateSim(sim, active, ctx.advancedEval);
+  }
+
+  let bestScore = -Infinity;
+  let bestCode = 0;
+  let searched = 0;
+
+  // Try TT-suggested wall first if ttBestCode refers to a wall
+  const tryTTWallFirst = ttBestCode >= 100 && walls.length > 0 && encodeWall(walls[0].row, walls[0].col, walls[0].orientation) === ttBestCode;
+
+  const evalWallAt = (w: CandidateWall): number | null => {
+    if (w.impactScore <= 0.25) return null;
+    makeWallMove(sim, active, w.row, w.col, w.orientation);
+    let val: number;
+    if (ctx.usePVS && searched > 0) {
+      val = -negamax(sim, depth - 1, ply + 1, -alpha - 0.01, -alpha, ctx);
+      if (!ctx.aborted && val > alpha && val < beta) {
+        val = -negamax(sim, depth - 1, ply + 1, -beta, -alpha, ctx);
+      }
+    } else {
+      val = -negamax(sim, depth - 1, ply + 1, -beta, -alpha, ctx);
+    }
+    unmakeWallMove(sim, active, w.row, w.col, w.orientation);
+    return val;
   };
 
+  let wallStartIdx = 0;
+  if (tryTTWallFirst) {
+    wallStartIdx = 1;
+    const w = walls[0];
+    const val = evalWallAt(w);
+    if (val !== null) {
+      searched++;
+      if (ctx.aborted) return 0;
+      const code = encodeWall(w.row, w.col, w.orientation);
+      if (val > bestScore) {
+        bestScore = val;
+        bestCode = code;
+      }
+      if (val > alpha) alpha = val;
+      if (alpha >= beta) {
+        if (ply < ctx.killers.length) ctx.killers[ply] = code;
+        if (ctx.useTT) ttStore(sim.hLo, sim.hHi, depth, TT_LOWER, bestScore, ply, bestCode);
+        return bestScore;
+      }
+    }
+  }
+
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    const code = encodeMove(m);
+    const prev = makePawnMove(sim, active, m);
+    let val: number;
+    if (ctx.usePVS && searched > 0) {
+      val = -negamax(sim, depth - 1, ply + 1, -alpha - 0.01, -alpha, ctx);
+      if (!ctx.aborted && val > alpha && val < beta) {
+        val = -negamax(sim, depth - 1, ply + 1, -beta, -alpha, ctx);
+      }
+    } else {
+      val = -negamax(sim, depth - 1, ply + 1, -beta, -alpha, ctx);
+    }
+    unmakePawnMove(sim, active, prev);
+    searched++;
+    if (ctx.aborted) return 0;
+
+    if (val > bestScore) {
+      bestScore = val;
+      bestCode = code;
+    }
+    if (val > alpha) alpha = val;
+    if (alpha >= beta) {
+      if (ply < ctx.killers.length) ctx.killers[ply] = code;
+      if (ctx.useTT) ttStore(sim.hLo, sim.hHi, depth, TT_LOWER, bestScore, ply, bestCode);
+      return bestScore;
+    }
+  }
+
+  for (let i = wallStartIdx; i < walls.length; i++) {
+    const w = walls[i];
+    const code = encodeWall(w.row, w.col, w.orientation);
+    const val = evalWallAt(w);
+    if (val === null) continue;
+    searched++;
+    if (ctx.aborted) return 0;
+
+    if (val > bestScore) {
+      bestScore = val;
+      bestCode = code;
+    }
+    if (val > alpha) alpha = val;
+    if (alpha >= beta) {
+      if (ply < ctx.killers.length) ctx.killers[ply] = code;
+      if (ctx.useTT) ttStore(sim.hLo, sim.hHi, depth, TT_LOWER, bestScore, ply, bestCode);
+      return bestScore;
+    }
+  }
+
+  const finalScore = Number.isFinite(bestScore)
+    ? bestScore
+    : evaluateSim(sim, active, ctx.advancedEval);
+  if (ctx.useTT && !ctx.aborted) {
+    const flag = finalScore <= origAlpha ? TT_UPPER : TT_EXACT;
+    ttStore(sim.hLo, sim.hHi, depth, flag, finalScore, ply, bestCode);
+  }
+  return finalScore;
+}
+
+/**
+ * 1. EASY — Smart Beginner AI
+ * Legal shortest-path awareness, spots own immediate win & opponent win threat,
+ * places occasional net-positive walls, and applies controlled mistakes without illegal/steep retreats.
+ */
+function chooseEasyMove(state: GameState, aiPlayer: Player, rng: () => number): GameAction | null {
+  const sim = createSimState(state, aiPlayer);
   const recent = getRecentPositions(state, aiPlayer);
   const moves = getOrderedMoves(sim, aiPlayer, recent);
   if (moves.length === 0) return null;
@@ -445,10 +1088,25 @@ function chooseEasyMove(state: GameState, aiPlayer: Player, rng: () => number): 
     return { type: 'move', to: moves[0] };
   }
 
-  // 18% chance to try a simple legal wall near the opponent (only if walls remain)
-  if (hasWallsAvailable(sim.wallsLeft[aiPlayer]) && rng() < 0.18) {
-    const walls = generateCandidateWalls(sim, aiPlayer, 5, false);
-    const viable = walls.filter((w) => w.impactScore > 0.5);
+  // Spot immediate opponent winning threat (55% chance to block so beginners stay beatable)
+  if (hasWallsAvailable(sim.wallsLeft[aiPlayer]) && rng() < 0.55) {
+    const emergencyBlock = findImmediateBlockWall(sim, aiPlayer, false);
+    if (emergencyBlock) {
+      return {
+        type: 'wall',
+        wall: {
+          row: emergencyBlock.row,
+          col: emergencyBlock.col,
+          orientation: emergencyBlock.orientation,
+        },
+      };
+    }
+  }
+
+  // 16% chance to place a sensible net-positive wall near the opponent
+  if (hasWallsAvailable(sim.wallsLeft[aiPlayer]) && rng() < 0.16) {
+    const walls = generateCandidateWalls(sim, 5, false);
+    const viable = walls.filter((w) => w.netGain >= 1 && w.oppGain >= 1);
     if (viable.length > 0) {
       const picked = viable[Math.floor(rng() * viable.length)];
       if (
@@ -462,163 +1120,391 @@ function chooseEasyMove(state: GameState, aiPlayer: Player, rng: () => number): 
     }
   }
 
-  // Usually move toward goal, occasionally pick 2nd best legal move if not a pure reversal
-  // or a steep retreat away from the goal.
-  if (moves.length > 1 && rng() < 0.35 && repetitionPenalty(moves[1], recent) === 0) {
-    const bestDist = getShortestPathDistanceInGrid(sim.grid, moves[0], GOAL_ROW[aiPlayer]);
-    const altDist = getShortestPathDistanceInGrid(sim.grid, moves[1], GOAL_ROW[aiPlayer]);
+  // Filter out pawn moves that hand the opponent an immediate winning move (e.g., straight jump to goal)
+  const opp = otherPlayer(aiPlayer);
+  const safeMoves: Coord[] = [];
+  for (let i = 0; i < moves.length; i++) {
+    const prev = makePawnMove(sim, aiPlayer, moves[i]);
+    const oppWinsNext = hasImmediateWinningMove(sim, opp);
+    unmakePawnMove(sim, aiPlayer, prev);
+    if (!oppWinsNext) safeMoves.push(moves[i]);
+  }
+  const pool = safeMoves.length > 0 ? safeMoves : moves;
+
+  // Do not throw away a guaranteed winning race (2-turn win or zero-wall endgame) on a mistake roll
+  const bestDist = getShortestPathDistanceInGrid(sim.grid, pool[0], GOAL_ROW[aiPlayer]);
+  const oppDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[opp], GOAL_ROW[opp]);
+  const bothEmpty =
+    !hasWallsAvailable(sim.wallsLeft[aiPlayer]) && !hasWallsAvailable(sim.wallsLeft[opp]);
+  const isWinningRace =
+    bestDist !== -1 && (bothEmpty || (bestDist <= 1 && (oppDist === -1 || oppDist > 1)));
+
+  // Controlled beginner variety: sometimes pick 2nd best safe move when not a reversal, steep retreat, or winning race
+  if (pool.length > 1 && !isWinningRace && rng() < 0.34 && repetitionPenalty(pool[1], recent) === 0) {
+    const altDist = getShortestPathDistanceInGrid(sim.grid, pool[1], GOAL_ROW[aiPlayer]);
     if (altDist !== -1 && (bestDist === -1 || altDist <= bestDist + 1)) {
-      return { type: 'move', to: moves[1] };
+      return { type: 'move', to: pool[1] };
     }
   }
-  return { type: 'move', to: moves[0] };
+  return { type: 'move', to: pool[0] };
 }
 
-function chooseMediumMove(state: GameState, aiPlayer: Player, rng: () => number): GameAction | null {
+/**
+ * 2. MEDIUM — Tactical AI
+ * Evaluates own & opponent distances, predicts immediate threats, evaluates candidate walls
+ * against opponent pawn responses, and manages wall inventory with fast tactical lookahead.
+ */
+function chooseMediumMove(
+  state: GameState,
+  aiPlayer: Player,
+  rng: () => number,
+  deadlineMs: number,
+): { action: GameAction | null; stats: AISearchStats } {
+  const t0 = performance.now();
   const opp = otherPlayer(aiPlayer);
-  const sim: SimState = {
-    grid: buildWallGrid(state.walls),
-    positions: { blue: { ...state.positions.blue }, red: { ...state.positions.red } },
-    wallsLeft: { ...state.wallsLeft },
-    turn: aiPlayer,
-  };
-
+  const sim = createSimState(state, aiPlayer);
   const recent = getRecentPositions(state, aiPlayer);
   const moves = getOrderedMoves(sim, aiPlayer, recent);
-  if (moves.length === 0) return null;
+  const stats: AISearchStats = { depthReached: 1, nodes: 1, ttHits: 0, qNodes: 0, elapsedMs: 0 };
 
+  if (moves.length === 0) {
+    stats.elapsedMs = performance.now() - t0;
+    return { action: null, stats };
+  }
   if (moves[0].row === GOAL_ROW[aiPlayer]) {
-    return { type: 'move', to: moves[0] };
+    stats.elapsedMs = performance.now() - t0;
+    return { action: { type: 'move', to: moves[0] }, stats };
   }
 
+  const aiCanWall = hasWallsAvailable(sim.wallsLeft[aiPlayer]);
   const myDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[aiPlayer], GOAL_ROW[aiPlayer]);
   const oppDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[opp], GOAL_ROW[opp]);
+  const oppCanWinNow = oppDist === 1 || hasImmediateWinningMove(sim, opp);
 
-  // Consider strategic blocking wall ONLY when walls remain
-  if (hasWallsAvailable(sim.wallsLeft[aiPlayer]) && myDist !== -1 && oppDist !== -1) {
-    const walls = generateCandidateWalls(sim, aiPlayer, 10, false);
-    if (walls.length > 0) {
-      const bestWall = walls[0];
-      const idx = bestWall.row * WALL_GRID_SIZE + bestWall.col;
-      const arr = bestWall.orientation === 'H' ? sim.grid.h : sim.grid.v;
-      arr[idx] = 1;
-      const newMyDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[aiPlayer], GOAL_ROW[aiPlayer]);
-      const newOppDist = getShortestPathDistanceInGrid(sim.grid, sim.positions[opp], GOAL_ROW[opp]);
-      arr[idx] = 0;
+  // When opponent threatens an immediate win (orthogonal OR jump), find the most effective blocker
+  // and compare it against pawn moves (so a safe jump-escape isn't skipped for a wasted wall).
+  let bestBlockWall: CandidateWall | null = null;
+  if (aiCanWall && oppCanWinNow) {
+    bestBlockWall = findImmediateBlockWall(sim, aiPlayer, true);
+  }
 
-      const netDelta = newOppDist - oppDist - (newMyDist - myDist);
-      const shouldBlock =
-        (netDelta >= 2 && (oppDist <= myDist + 1 || oppDist <= 4)) ||
-        (oppDist <= 2 && netDelta >= 1) ||
-        (netDelta >= 1 && rng() < 0.25 && oppDist <= 6);
+  // Evaluate pawn moves & top candidate walls against opponent's best pawn reply AND dangerous wall traps
+  let bestScore = -Infinity;
+  let bestAction: GameAction = bestBlockWall
+    ? {
+        type: 'wall',
+        wall: { row: bestBlockWall.row, col: bestBlockWall.col, orientation: bestBlockWall.orientation },
+      }
+    : { type: 'move', to: moves[0] };
 
-      if (
-        shouldBlock &&
-        newMyDist !== -1 &&
-        newOppDist !== -1 &&
-        validateWallPlacementInGrid(sim.grid, sim.positions, bestWall.row, bestWall.col, bestWall.orientation).valid
-      ) {
-        return {
-          type: 'wall',
-          wall: {
-            row: bestWall.row,
-            col: bestWall.col,
-            orientation: bestWall.orientation,
-          },
-        };
+  const oppCanWall = hasWallsAvailable(sim.wallsLeft[opp]);
+
+  const evaluateReply = (isWall: boolean): number => {
+    stats.nodes++;
+    if (performance.now() >= deadlineMs) {
+      return evaluateSim(sim, aiPlayer, false);
+    }
+    const oppMoves = getOrderedMoves(sim, opp);
+    if (oppMoves.length === 0) {
+      return evaluateSim(sim, aiPlayer, false);
+    }
+    // Check opponent's top 2 pawn replies (and immediate win, including jumps)
+    let worst = Infinity;
+    const replyLimit = oppMoves[0].row === GOAL_ROW[opp] ? 1 : Math.min(2, oppMoves.length);
+    for (let j = 0; j < replyLimit; j++) {
+      const prevOpp = makePawnMove(sim, opp, oppMoves[j]);
+      const val =
+        sim.positions[opp].row === GOAL_ROW[opp]
+          ? -INF + PLY_MATE_STEP + terminalProgressTieBreak(sim, aiPlayer)
+          : evaluateSim(sim, aiPlayer, false);
+      unmakePawnMove(sim, opp, prevOpp);
+      if (val < worst) worst = val;
+    }
+
+    // Also evaluate opponent's top dangerous wall traps (only when no immediate loss & budget permits)
+    if (
+      oppCanWall &&
+      worst > -TT_MATE_THRESHOLD &&
+      performance.now() < deadlineMs
+    ) {
+      const oppWalls = generateCandidateWalls(sim, 2, false);
+      for (let j = 0; j < oppWalls.length; j++) {
+        const ow = oppWalls[j];
+        // Focus on major opponent traps/detours so routine +2 walls don't trigger panic-blocking
+        if (ow.oppGain < 3 && ow.netGain < 3) continue;
+        if (!validateWallPlacementInGrid(sim.grid, sim.positions, ow.row, ow.col, ow.orientation).valid) {
+          continue;
+        }
+        makeWallMove(sim, opp, ow.row, ow.col, ow.orientation);
+        const val = evaluateSim(sim, aiPlayer, false);
+        unmakeWallMove(sim, opp, ow.row, ow.col, ow.orientation);
+        if (val < worst) worst = val;
+      }
+    }
+
+    // Slightly favor conserving walls when scores are close
+    return isWall ? worst - 2.2 : worst;
+  };
+
+  // Seed comparison with the strongest immediate blocking wall when facing a 1-move threat
+  if (bestBlockWall) {
+    makeWallMove(sim, aiPlayer, bestBlockWall.row, bestBlockWall.col, bestBlockWall.orientation);
+    const rawVal = evaluateReply(true);
+    unmakeWallMove(sim, aiPlayer, bestBlockWall.row, bestBlockWall.col, bestBlockWall.orientation);
+    bestScore = rawVal + (rng() - 0.5) * 0.45;
+  }
+
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    const prev = makePawnMove(sim, aiPlayer, m);
+    const rawVal = evaluateReply(false);
+    unmakePawnMove(sim, aiPlayer, prev);
+    const rep = repetitionPenalty(m, recent);
+    const appliedRep = Math.abs(rawVal) >= TT_MATE_THRESHOLD ? Math.min(0.45, rep * 0.05) : rep;
+    const score = rawVal - appliedRep + (rng() - 0.5) * 0.95;
+    if (score > bestScore) {
+      bestScore = score;
+      bestAction = { type: 'move', to: m };
+    }
+  }
+
+  // Evaluate top strategic walls only when walls remain and opponent isn't already far behind
+  if (aiCanWall && myDist !== -1 && oppDist !== -1 && !oppCanWinNow) {
+    const walls = generateCandidateWalls(sim, 6, false);
+    for (let i = 0; i < walls.length; i++) {
+      const w = walls[i];
+      const worthChecking =
+        (w.netGain >= 2 && (oppDist <= myDist + 2 || oppDist <= 5)) ||
+        (oppDist <= 2 && w.netGain >= 1) ||
+        (w.netGain >= 1 && oppDist <= 6 && myDist >= oppDist);
+      if (!worthChecking) continue;
+      if (!validateWallPlacementInGrid(sim.grid, sim.positions, w.row, w.col, w.orientation).valid) {
+        continue;
+      }
+      makeWallMove(sim, aiPlayer, w.row, w.col, w.orientation);
+      const rawVal = evaluateReply(true);
+      unmakeWallMove(sim, aiPlayer, w.row, w.col, w.orientation);
+      const score = rawVal + (rng() - 0.5) * 0.95;
+      if (score > bestScore) {
+        bestScore = score;
+        bestAction = { type: 'wall', wall: { row: w.row, col: w.col, orientation: w.orientation } };
       }
     }
   }
 
-  return { type: 'move', to: moves[0] };
+  stats.depthReached = 2;
+  stats.elapsedMs = performance.now() - t0;
+  return { action: bestAction, stats };
 }
 
-function chooseSearchMove(
+interface RootSearchConfig {
+  minDepth: number;
+  maxDepth: number;
+  timeBudgetMs: number;
+  maxRootWalls: number;
+  maxInnerWalls: number;
+  advancedEval: boolean;
+  usePVS: boolean;
+  useTT: boolean;
+  useQuiescence: boolean;
+  noiseAmp: number;
+}
+
+interface RootCandidate {
+  action: GameAction;
+  code: number;
+  isWall: boolean;
+  lastScore: number;
+}
+
+/**
+ * Iterative-deepening Negamax Alpha-Beta engine powering both Hard and Expert.
+ * Always commits results only from completed iterations (except fallback best ordered pawn move).
+ */
+function runIterativeSearch(
   state: GameState,
   aiPlayer: Player,
-  depth: number,
-  maxRootWalls: number,
-  maxInnerWalls: number,
+  cfg: RootSearchConfig,
   rng: () => number,
-): GameAction | null {
-  const sim: SimState = {
-    grid: buildWallGrid(state.walls),
-    positions: { blue: { ...state.positions.blue }, red: { ...state.positions.red } },
-    wallsLeft: { ...state.wallsLeft },
-    turn: aiPlayer,
-  };
-
+): { action: GameAction | null; stats: AISearchStats } {
+  const t0 = performance.now();
+  const sim = createSimState(state, aiPlayer);
   const recent = getRecentPositions(state, aiPlayer);
   const moves = getOrderedMoves(sim, aiPlayer, recent);
-  if (moves.length === 0) return null;
 
+  const stats: AISearchStats = { depthReached: 0, nodes: 0, ttHits: 0, qNodes: 0, elapsedMs: 0 };
+  if (moves.length === 0) {
+    stats.elapsedMs = performance.now() - t0;
+    return { action: null, stats };
+  }
   if (moves[0].row === GOAL_ROW[aiPlayer]) {
-    return { type: 'move', to: moves[0] };
+    stats.depthReached = 1;
+    stats.nodes = 1;
+    stats.elapsedMs = performance.now() - t0;
+    return { action: { type: 'move', to: moves[0] }, stats };
   }
 
-  // Strictly disable wall candidates when AI has fewer than 1 wall left
   const aiCanWall = hasWallsAvailable(sim.wallsLeft[aiPlayer]);
-  const rootWalls =
-    aiCanWall && maxRootWalls > 0
-      ? generateCandidateWalls(sim, aiPlayer, maxRootWalls, true)
-      : [];
+  const rootCandidates: RootCandidate[] = moves.map((m) => ({
+    action: { type: 'move', to: m },
+    code: encodeMove(m),
+    isWall: false,
+    lastScore: 0,
+  }));
 
-  let bestScore = -Infinity;
-  let bestAction: GameAction = { type: 'move', to: moves[0] };
-  let alpha = -Infinity;
-  const beta = Infinity;
-  const prevPos = sim.positions[aiPlayer];
-
-  // Evaluate pawn moves first for strong alpha-beta pruning
-  for (let i = 0; i < moves.length; i++) {
-    sim.positions[aiPlayer] = moves[i];
-    sim.turn = otherPlayer(aiPlayer);
-    const rawVal = alphabeta(sim, depth - 1, alpha, beta, false, aiPlayer, maxInnerWalls);
-    const rep = repetitionPenalty(moves[i], recent);
-    // In forced win/loss lines, keep repetition penalty strictly below 1 step of goal progress
-    const appliedRep = Math.abs(rawVal) >= INF - 1000 ? Math.min(0.45, rep * 0.05) : rep;
-    const val = rawVal - appliedRep + (rng() - 0.5) * 0.05;
-    sim.turn = aiPlayer;
-    sim.positions[aiPlayer] = prevPos;
-
-    if (val > bestScore) {
-      bestScore = val;
-      bestAction = { type: 'move', to: moves[i] };
-    }
-    if (bestScore > alpha) alpha = bestScore;
-  }
-
-  // Evaluate top candidate walls ONLY if AI still has walls remaining
-  if (aiCanWall) {
+  if (aiCanWall && cfg.maxRootWalls > 0) {
+    const rootWalls = generateCandidateWalls(sim, cfg.maxRootWalls, true);
     for (let i = 0; i < rootWalls.length; i++) {
       const w = rootWalls[i];
       if (!validateWallPlacementInGrid(sim.grid, sim.positions, w.row, w.col, w.orientation).valid) {
         continue;
       }
-      const idx = w.row * WALL_GRID_SIZE + w.col;
-      const arr = w.orientation === 'H' ? sim.grid.h : sim.grid.v;
-      arr[idx] = 1;
-      sim.wallsLeft[aiPlayer]--;
-      sim.turn = otherPlayer(aiPlayer);
-      const val =
-        alphabeta(sim, depth - 1, alpha, beta, false, aiPlayer, maxInnerWalls) +
-        (rng() - 0.5) * 0.05;
-      sim.turn = aiPlayer;
-      sim.wallsLeft[aiPlayer]++;
-      arr[idx] = 0;
-
-      if (val > bestScore) {
-        bestScore = val;
-        bestAction = {
-          type: 'wall',
-          wall: { row: w.row, col: w.col, orientation: w.orientation },
-        };
-      }
-      if (bestScore > alpha) alpha = bestScore;
+      rootCandidates.push({
+        action: { type: 'wall', wall: { row: w.row, col: w.col, orientation: w.orientation } },
+        code: encodeWall(w.row, w.col, w.orientation),
+        isWall: true,
+        lastScore: 0,
+      });
     }
   }
 
-  return bestAction;
+  // Only one legal candidate? Return immediately
+  if (rootCandidates.length === 1) {
+    stats.depthReached = 1;
+    stats.nodes = 1;
+    stats.elapsedMs = performance.now() - t0;
+    return { action: rootCandidates[0].action, stats };
+  }
+
+  if (cfg.useTT) nextTTGeneration();
+
+  const ctx: SearchContext = {
+    deadlineMs: t0 + cfg.timeBudgetMs,
+    aborted: false,
+    nodes: 0,
+    ttHits: 0,
+    qNodes: 0,
+    maxWallsPerNode: cfg.maxInnerWalls,
+    advancedEval: cfg.advancedEval,
+    usePVS: cfg.usePVS,
+    useTT: cfg.useTT,
+    useQuiescence: cfg.useQuiescence,
+    killers: new Int32Array(16),
+  };
+
+  let bestAction: GameAction = rootCandidates[0].action;
+
+  for (let depth = cfg.minDepth; depth <= cfg.maxDepth; depth++) {
+    // Soft stop: don't start a deeper iteration when >65% of the budget is already spent (after completing >= 1 iteration)
+    if (stats.depthReached > 0 && performance.now() - t0 > cfg.timeBudgetMs * 0.65) {
+      break;
+    }
+
+    let iterBestScore = -Infinity;
+    let iterBestRawScore = -Infinity;
+    let iterBestHadRep = false;
+    let iterBestAction: GameAction = rootCandidates[0].action;
+    let iterBestCode = 0;
+    let anyNoisyPrune = false;
+    let alpha = -Infinity;
+    const beta = Infinity;
+    ctx.aborted = false;
+
+    for (let i = 0; i < rootCandidates.length; i++) {
+      const cand = rootCandidates[i];
+      let rawVal: number;
+      const useZeroWindow = ctx.usePVS && i > 0 && Number.isFinite(alpha);
+      // Account for max possible positive noise so a genuinely better move is never pruned
+      const pvsThreshold = alpha - cfg.noiseAmp;
+
+      if (cand.action.type === 'move') {
+        const prev = makePawnMove(sim, aiPlayer, cand.action.to);
+        if (useZeroWindow) {
+          rawVal = -negamax(sim, depth - 1, 1, -pvsThreshold - 0.01, -pvsThreshold, ctx);
+          if (!ctx.aborted && rawVal <= pvsThreshold) {
+            unmakePawnMove(sim, aiPlayer, prev);
+            cand.lastScore = pvsThreshold - 1 - i * 0.001;
+            if (cfg.noiseAmp > 0) anyNoisyPrune = true;
+            continue;
+          }
+          if (!ctx.aborted) {
+            rawVal = -negamax(sim, depth - 1, 1, -beta, -pvsThreshold, ctx);
+          }
+        } else {
+          rawVal = -negamax(sim, depth - 1, 1, -beta, -alpha, ctx);
+        }
+        unmakePawnMove(sim, aiPlayer, prev);
+      } else {
+        const { row, col, orientation } = cand.action.wall;
+        makeWallMove(sim, aiPlayer, row, col, orientation);
+        if (useZeroWindow) {
+          rawVal = -negamax(sim, depth - 1, 1, -pvsThreshold - 0.01, -pvsThreshold, ctx);
+          if (!ctx.aborted && rawVal <= pvsThreshold) {
+            unmakeWallMove(sim, aiPlayer, row, col, orientation);
+            cand.lastScore = pvsThreshold - 1 - i * 0.001;
+            if (cfg.noiseAmp > 0) anyNoisyPrune = true;
+            continue;
+          }
+          if (!ctx.aborted) {
+            rawVal = -negamax(sim, depth - 1, 1, -beta, -pvsThreshold, ctx);
+          }
+        } else {
+          rawVal = -negamax(sim, depth - 1, 1, -beta, -alpha, ctx);
+        }
+        unmakeWallMove(sim, aiPlayer, row, col, orientation);
+      }
+
+      if (ctx.aborted) break;
+
+      let adjusted = rawVal;
+      let hadRep = false;
+      if (cand.action.type === 'move') {
+        const rep = repetitionPenalty(cand.action.to, recent);
+        // In forced win/loss lines, keep repetition penalty strictly below 1 step of goal progress
+        const appliedRep = Math.abs(rawVal) >= TT_MATE_THRESHOLD ? Math.min(0.45, rep * 0.05) : rep;
+        hadRep = appliedRep > 0;
+        adjusted -= appliedRep;
+      }
+      adjusted += (rng() - 0.5) * cfg.noiseAmp;
+      cand.lastScore = adjusted;
+
+      if (adjusted > iterBestScore) {
+        iterBestScore = adjusted;
+        iterBestRawScore = rawVal;
+        iterBestHadRep = hadRep;
+        iterBestAction = cand.action;
+        iterBestCode = cand.code;
+      }
+      if (adjusted > alpha) alpha = adjusted;
+    }
+
+    if (ctx.aborted) {
+      // Discard partial iteration and keep the last fully completed iteration's best move
+      break;
+    }
+
+    bestAction = iterBestAction;
+    stats.depthReached = depth;
+    if (cfg.useTT && Number.isFinite(iterBestRawScore)) {
+      // Store only the un-noised search score; degrade to TT_LOWER if repetition penalty or noisy pruning applied
+      const rootFlag = iterBestHadRep || anyNoisyPrune ? TT_LOWER : TT_EXACT;
+      ttStore(sim.hLo, sim.hHi, depth, rootFlag, iterBestRawScore, 0, iterBestCode);
+    }
+
+    // Reorder root candidates so next iteration searches the best PV move first
+    rootCandidates.sort((a, b) => b.lastScore - a.lastScore);
+
+    // Early exit on forced win or unavoidable forced loss already proven at this depth
+    if (Math.abs(iterBestRawScore) >= TT_MATE_THRESHOLD) {
+      break;
+    }
+  }
+
+  stats.nodes = ctx.nodes;
+  stats.ttHits = ctx.ttHits;
+  stats.qNodes = ctx.qNodes;
+  stats.elapsedMs = performance.now() - t0;
+  return { action: bestAction, stats };
 }
 
 /**
@@ -631,12 +1517,7 @@ export function chooseBestLegalPawnMove(
 ): GameAction | null {
   if (!isValidAIState(state)) return null;
   const active = isValidPlayer(player) ? player : state.turn;
-  const sim: SimState = {
-    grid: buildWallGrid(state.walls),
-    positions: { blue: { ...state.positions.blue }, red: { ...state.positions.red } },
-    wallsLeft: { ...state.wallsLeft },
-    turn: active,
-  };
+  const sim = createSimState(state, active);
   const orderedMoves = getOrderedMoves(sim, active, getRecentPositions(state, active));
   for (let i = 0; i < orderedMoves.length; i++) {
     const candidate: GameAction = { type: 'move', to: orderedMoves[i] };
@@ -648,64 +1529,105 @@ export function chooseBestLegalPawnMove(
 }
 
 /**
- * Safe variant returning null instead of throwing when no legal moves exist.
+ * Full decision API returning both the guaranteed-legal action and search telemetry.
  */
-export function chooseSafeAIMove(
+export function chooseAIMoveWithStats(
   state: GameState,
   difficulty: AIDifficulty,
   rng: () => number = Math.random,
-): GameAction | null {
-  if (!isValidAIState(state)) return null;
+  options?: AISearchOptions,
+): AIDecisionResult {
+  const emptyStats: AISearchStats = { depthReached: 0, nodes: 0, ttHits: 0, qNodes: 0, elapsedMs: 0 };
+  if (!isValidAIState(state)) return { action: null, stats: emptyStats };
+
   const aiPlayer = state.turn;
+  const opp = otherPlayer(aiPlayer);
   const safeRng = typeof rng === 'function' ? rng : Math.random;
   const aiCanWall = hasWallsAvailable(state.wallsLeft[aiPlayer]);
   const blueWalls = Math.max(0, Math.floor(state.wallsLeft.blue));
   const redWalls = Math.max(0, Math.floor(state.wallsLeft.red));
+  const totalWallsLeft = blueWalls + redWalls;
+  const userBudget =
+    options && typeof options.timeBudgetMs === 'number' && Number.isFinite(options.timeBudgetMs)
+      ? Math.max(5, options.timeBudgetMs)
+      : undefined;
+
   let chosen: GameAction | null = null;
+  let stats: AISearchStats = emptyStats;
 
   switch (difficulty) {
-    case 'easy':
+    case 'easy': {
+      const t0 = performance.now();
       chosen = chooseEasyMove(state, aiPlayer, safeRng);
+      stats = {
+        depthReached: 1,
+        nodes: 1,
+        ttHits: 0,
+        qNodes: 0,
+        elapsedMs: performance.now() - t0,
+      };
       break;
-    case 'medium':
-      chosen = chooseMediumMove(state, aiPlayer, safeRng);
+    }
+    case 'medium': {
+      const res = chooseMediumMove(state, aiPlayer, safeRng, performance.now() + (userBudget ?? 25));
+      chosen = res.action;
+      stats = res.stats;
       break;
+    }
     case 'hard': {
-      const bothEmpty = blueWalls === 0 && redWalls === 0;
-      const opp = otherPlayer(aiPlayer);
+      const bothEmpty = totalWallsLeft === 0;
       const oppDist = !aiCanWall
-        ? getShortestPathDistanceInGrid(
-            buildWallGrid(state.walls),
-            state.positions[opp],
-            GOAL_ROW[opp],
-          )
+        ? getShortestPathDistanceInGrid(buildWallGrid(state.walls), state.positions[opp], GOAL_ROW[opp])
         : 99;
-      const depth = bothEmpty ? 4 : !aiCanWall ? (oppDist !== -1 && oppDist <= 2 ? 4 : 3) : 2;
-      chosen = chooseSearchMove(
+      const zeroWallUrgent = !aiCanWall && oppDist !== -1 && oppDist <= 2;
+      const targetDepth = bothEmpty ? 4 : zeroWallUrgent ? 4 : 3;
+      const res = runIterativeSearch(
         state,
         aiPlayer,
-        depth,
-        aiCanWall ? 10 : 0,
-        bothEmpty ? 0 : oppDist !== -1 && oppDist <= 2 && !aiCanWall ? 2 : 5,
+        {
+          minDepth: 2,
+          maxDepth: targetDepth,
+          timeBudgetMs: userBudget ?? 65,
+          maxRootWalls: aiCanWall ? 10 : 0,
+          maxInnerWalls: bothEmpty ? 0 : zeroWallUrgent ? 2 : 4,
+          advancedEval: false,
+          usePVS: true,
+          useTT: true,
+          useQuiescence: false,
+          noiseAmp: 0.08,
+        },
         safeRng,
       );
+      chosen = res.action;
+      stats = res.stats;
       break;
     }
     case 'expert': {
-      const totalWallsLeft = blueWalls + redWalls;
-      const depth = totalWallsLeft === 0 ? 5 : totalWallsLeft <= 6 ? 4 : 3;
-      chosen = chooseSearchMove(
+      const bothEmpty = totalWallsLeft === 0;
+      const maxDepth = bothEmpty ? 7 : totalWallsLeft <= 4 ? 5 : totalWallsLeft <= 10 ? 4 : 4;
+      const res = runIterativeSearch(
         state,
         aiPlayer,
-        depth,
-        aiCanWall ? 10 : 0,
-        totalWallsLeft === 0 ? 0 : 5,
+        {
+          minDepth: bothEmpty ? 3 : 2,
+          maxDepth,
+          timeBudgetMs: userBudget ?? 140,
+          maxRootWalls: aiCanWall ? 12 : 0,
+          maxInnerWalls: bothEmpty ? 0 : 6,
+          advancedEval: true,
+          usePVS: true,
+          useTT: true,
+          useQuiescence: true,
+          noiseAmp: 0.04,
+        },
         safeRng,
       );
+      chosen = res.action;
+      stats = res.stats;
       break;
     }
     default:
-      return null;
+      return { action: null, stats: emptyStats };
   }
 
   // Strictly block any wall action if AI has fewer than 1 wall left
@@ -715,11 +1637,22 @@ export function chooseSafeAIMove(
 
   // Final safety guarantee: never return an illegal move
   if (chosen && isActionLegal(state, chosen, aiPlayer)) {
-    return chosen;
+    return { action: chosen, stats };
   }
 
   // Fallback to best available legal pawn move (avoiding repetition)
-  return chooseBestLegalPawnMove(state, aiPlayer);
+  return { action: chooseBestLegalPawnMove(state, aiPlayer), stats };
+}
+
+/**
+ * Safe variant returning null instead of throwing when no legal moves exist.
+ */
+export function chooseSafeAIMove(
+  state: GameState,
+  difficulty: AIDifficulty,
+  rng: () => number = Math.random,
+): GameAction | null {
+  return chooseAIMoveWithStats(state, difficulty, rng).action;
 }
 
 /**
